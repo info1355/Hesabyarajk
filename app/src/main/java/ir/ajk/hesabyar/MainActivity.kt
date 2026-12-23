@@ -339,6 +339,7 @@ class MainActivity : Activity(), RecognitionListener {
         root.addView(actionRow("👥 مدیریت اشخاص","افراد، فروشگاه‌ها، بدهی و طلب",::showPeoplePage))
         root.addView(actionRow("🧾 قبوض و پرداخت‌ها","آب، برق، گاز، تلفن و اینترنت",::showBillsPage))
         root.addView(actionRow("↔ ثبت تراکنش","درآمد، هزینه، انتقال و قرض",::showTransactionPage))
+        root.addView(actionRow("📊 مدیریت گزارش‌ها","گزارش مالی، گردش حساب و طرف‌حساب‌ها",::showReportsPage))
         root.addView(label("آخرین تراکنش‌ها"))
         recent=TextView(this).apply { textSize=13f; setTextColor(ink); setPadding(dp(12),dp(12),dp(12),dp(12)); background=rounded(-1,0xFFE0EAE3.toInt()) }
         root.addView(recent); setContentView(scroll); refresh()
@@ -929,6 +930,168 @@ class MainActivity : Activity(), RecognitionListener {
         offlineModel?.close()
         super.onDestroy()
     }
+    private fun jalaliDate(millis:Long):String {
+        val c=java.util.Calendar.getInstance().apply { timeInMillis=millis }
+        val gy=c.get(java.util.Calendar.YEAR)
+        val gm=c.get(java.util.Calendar.MONTH)+1
+        val gd=c.get(java.util.Calendar.DAY_OF_MONTH)
+        val gdm=intArrayOf(31,if(gy%4==0 && (gy%100!=0 || gy%400==0)) 29 else 28,31,30,31,30,31,31,30,31,30,31)
+        val y=gy-1600
+        val m=gm-1
+        val d=gd-1
+        var dayNo=365*y+(y+3)/4-(y+99)/100+(y+399)/400
+        for(i in 0 until m) dayNo+=gdm[i]
+        if(m>1 && (gy%4==0 && (gy%100!=0 || gy%400==0))) dayNo--
+        dayNo+=d
+        var jDay=dayNo-79
+        val cycle=jDay/12053
+        jDay%=12053
+        var jy=979+33*cycle+4*(jDay/1461)
+        jDay%=1461
+        if(jDay>=366) {
+            jy+=(jDay-1)/365
+            jDay=(jDay-1)%365
+        }
+        val jm: Int
+        val jd: Int
+        if(jDay<186) {
+            jm=1+jDay/31
+            jd=1+jDay%31
+        } else {
+            jm=7+(jDay-186)/30
+            jd=1+(jDay-186)%30
+        }
+        val nf=NumberFormat.getIntegerInstance(Locale("fa","IR"))
+        return "\${nf.format(jy)}/\${nf.format(jm).padStart(2,'۰')}/\${nf.format(jd).padStart(2,'۰')}"
+    }
+
+    private fun showReportsPage() {
+        val (scroll,root)=page("مدیریت گزارش‌ها","گزارش‌های مالی بر اساس تراکنش‌های ثبت‌شده")
+        val filters=panel("فیلتر گزارش")
+        val period=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,
+                listOf("کل دوره","امروز","۳۰ روز اخیر","۳۶۵ روز اخیر"))
+            background=rounded(-1,0xFFDCE7E0.toInt())
+        }
+        val typeFilter=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,
+                listOf("همه عملیات","درآمد","هزینه","انتقال","قرض پرداختی","قرض دریافتی","تسویه بدهی","دریافت طلب","خرید نسیه","افتتاح حساب"))
+            background=rounded(-1,0xFFDCE7E0.toInt())
+        }
+        val accountFilter=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,
+                listOf("همه حساب‌ها")+db.accounts())
+            background=rounded(-1,0xFFDCE7E0.toInt())
+        }
+        val personFilter=field("نام شخص یا فروشگاه (اختیاری)")
+        filters.addView(label("بازه زمانی"));filters.addView(period)
+        filters.addView(label("نوع عملیات"));filters.addView(typeFilter)
+        filters.addView(label("حساب بانکی"));filters.addView(accountFilter)
+        filters.addView(label("طرف حساب"));filters.addView(personFilter)
+        root.addView(filters)
+
+        val summary=panel("خلاصه گزارش")
+        val summaryText=TextView(this).apply {
+            textSize=14f;setTextColor(ink);setPadding(0,dp(4),0,dp(4))
+        }
+        summary.addView(summaryText)
+        root.addView(summary)
+
+        val listPanel=panel("ریز تراکنش‌ها")
+        val listText=TextView(this).apply {
+            textSize=13f;setTextColor(ink);setPadding(0,dp(4),0,dp(4))
+        }
+        listPanel.addView(listText)
+        root.addView(listPanel)
+
+        fun refreshReport() {
+            val where=mutableListOf("1=1")
+            val args=mutableListOf<String>()
+            val now=System.currentTimeMillis()
+            val start=when(period.selectedItemPosition) {
+                1 -> java.util.Calendar.getInstance().apply {
+                    timeInMillis=now
+                    set(java.util.Calendar.HOUR_OF_DAY,0);set(java.util.Calendar.MINUTE,0)
+                    set(java.util.Calendar.SECOND,0);set(java.util.Calendar.MILLISECOND,0)
+                }.timeInMillis
+                2 -> now-30L*24L*60L*60L*1000L
+                3 -> now-365L*24L*60L*60L*1000L
+                else -> null
+            }
+            if(start!=null) { where.add("created_at>=?");args.add(start.toString()) }
+            val selectedType=typeFilter.selectedItem.toString()
+            if(selectedType!="همه عملیات") { where.add("kind=?");args.add(selectedType) }
+            val selectedAccount=accountFilter.selectedItem.toString()
+            if(selectedAccount!="همه حساب‌ها") {
+                where.add("(source=? OR destination=?)")
+                args.add(selectedAccount);args.add(selectedAccount)
+            }
+            val personName=personFilter.text.toString().trim()
+            if(personName.isNotBlank()) { where.add("person LIKE ?");args.add("%$personName%") }
+            val sqlWhere=where.joinToString(" AND ")
+            var income=0L
+            var expense=0L
+            var transfers=0L
+            var other=0L
+            var count=0
+            val lines=mutableListOf<String>()
+            db.readableDatabase.rawQuery(
+                "SELECT kind,amount,source,destination,person,note,created_at FROM entries WHERE $sqlWhere ORDER BY created_at DESC,id DESC LIMIT 300",
+                args.toTypedArray()
+            ).use { c ->
+                while(c.moveToNext()) {
+                    val k=c.getString(0)
+                    val amountValue=c.getLong(1)
+                    val src=c.getString(2).orEmpty()
+                    val dst=c.getString(3).orEmpty()
+                    val who=c.getString(4).orEmpty()
+                    val memo=c.getString(5).orEmpty()
+                    val date=c.getLong(6)
+                    count++
+                    when(k) {
+                        "درآمد" -> income+=amountValue
+                        "هزینه" -> expense+=amountValue
+                        "انتقال" -> transfers+=amountValue
+                        else -> other+=amountValue
+                    }
+                    val details=listOf(
+                        if(src.isNotBlank()) "مبدأ: $src" else "",
+                        if(dst.isNotBlank()) "مقصد: $dst" else "",
+                        if(who.isNotBlank()) "طرف حساب: $who" else "",
+                        if(memo.isNotBlank()) memo else ""
+                    ).filter { it.isNotBlank() }.joinToString(" | ")
+                    lines.add("$count) $k  •  \${NumberFormat.getNumberInstance(Locale("fa","IR")).format(amountValue)} تومان\n   \${jalaliDate(date)}\n   $details")
+                }
+            }
+            val fmt=NumberFormat.getNumberInstance(Locale("fa","IR"))
+            summaryText.text=
+                "تعداد تراکنش‌ها: \${fmt.format(count)}\n"+
+                "مجموع درآمد: \${fmt.format(income)} تومان\n"+
+                "مجموع هزینه: \${fmt.format(expense)} تومان\n"+
+                "مجموع انتقال: \${fmt.format(transfers)} تومان\n"+
+                "سایر عملیات مالی: \${fmt.format(other)} تومان\n"+
+                "مانده کل حساب‌ها: \${fmt.format(db.balance())} تومان"
+            listText.text=if(lines.isEmpty()) "تراکنشی مطابق فیلترهای انتخاب‌شده پیدا نشد."
+                else lines.joinToString("\n\n")
+        }
+        root.addView(button("نمایش گزارش") { refreshReport() })
+        period.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent:android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:View?,position:Int,id:Long) { refreshReport() }
+        }
+        typeFilter.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent:android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:View?,position:Int,id:Long) { refreshReport() }
+        }
+        accountFilter.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent:android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:View?,position:Int,id:Long) { refreshReport() }
+        }
+        personFilter.setOnEditorActionListener { _,_,_ -> refreshReport();false }
+        setContentView(scroll)
+        refreshReport()
+    }
+
     private fun normalized(s:String):String {
         val map=mapOf('۰' to '0','۱' to '1','۲' to '2','۳' to '3','۴' to '4','۵' to '5','۶' to '6','۷' to '7','۸' to '8','۹' to '9','٠' to '0','١' to '1','٢' to '2','٣' to '3','٤' to '4','٥' to '5','٦' to '6','٧' to '7','٨' to '8','٩' to '9')
         return s.map { map[it] ?: it }.joinToString("").replace(",","").replace("٬","")
