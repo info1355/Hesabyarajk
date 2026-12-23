@@ -962,7 +962,7 @@ class MainActivity : Activity(), RecognitionListener {
             jd=1+(jDay-186)%30
         }
         val nf=NumberFormat.getIntegerInstance(Locale("fa","IR"))
-        return "\${nf.format(jy)}/\${nf.format(jm).padStart(2,'۰')}/\${nf.format(jd).padStart(2,'۰')}"
+        return "${nf.format(jy)}/${nf.format(jm).padStart(2,'۰')}/${nf.format(jd).padStart(2,'۰')}"
     }
 
     private fun showReportsPage() {
@@ -1060,17 +1060,17 @@ class MainActivity : Activity(), RecognitionListener {
                         if(who.isNotBlank()) "طرف حساب: $who" else "",
                         if(memo.isNotBlank()) memo else ""
                     ).filter { it.isNotBlank() }.joinToString(" | ")
-                    lines.add("$count) $k  •  \${NumberFormat.getNumberInstance(Locale("fa","IR")).format(amountValue)} تومان\n   \${jalaliDate(date)}\n   $details")
+                    lines.add("$count) $k  •  ${NumberFormat.getNumberInstance(Locale("fa","IR")).format(amountValue)} تومان\n   ${jalaliDate(date)}\n   $details")
                 }
             }
             val fmt=NumberFormat.getNumberInstance(Locale("fa","IR"))
             summaryText.text=
-                "تعداد تراکنش‌ها: \${fmt.format(count)}\n"+
-                "مجموع درآمد: \${fmt.format(income)} تومان\n"+
-                "مجموع هزینه: \${fmt.format(expense)} تومان\n"+
-                "مجموع انتقال: \${fmt.format(transfers)} تومان\n"+
-                "سایر عملیات مالی: \${fmt.format(other)} تومان\n"+
-                "مانده کل حساب‌ها: \${fmt.format(db.balance())} تومان"
+                "تعداد تراکنش‌ها: ${fmt.format(count)}\n"+
+                "مجموع درآمد: ${fmt.format(income)} تومان\n"+
+                "مجموع هزینه: ${fmt.format(expense)} تومان\n"+
+                "مجموع انتقال: ${fmt.format(transfers)} تومان\n"+
+                "سایر عملیات مالی: ${fmt.format(other)} تومان\n"+
+                "مانده کل حساب‌ها: ${fmt.format(db.balance())} تومان"
             listText.text=if(lines.isEmpty()) "تراکنشی مطابق فیلترهای انتخاب‌شده پیدا نشد."
                 else lines.joinToString("\n\n")
         }
