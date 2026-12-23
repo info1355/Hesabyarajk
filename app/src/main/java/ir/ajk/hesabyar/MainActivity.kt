@@ -56,27 +56,31 @@ private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 2
             val v=ContentValues().apply { put("kind",kind); put("amount",amount); put("source",source); put("destination",destination); put("person",person); put("note",note); put("created_at",System.currentTimeMillis()) }
             db.insertOrThrow("entries",null,v)
             fun change(name:String, delta:Long) {
-                if(name.isBlank()) return
+                require(name.isNotBlank()) { "نام حساب مشخص نشده است." }
                 db.execSQL("INSERT OR IGNORE INTO accounts(name,balance) VALUES(?,0)", arrayOf(name))
+                if(delta < 0) {
+                    db.rawQuery("SELECT balance FROM accounts WHERE name=?", arrayOf(name)).use { c ->
+                        if(!c.moveToFirst() || c.getLong(0) < -delta)
+                            throw IllegalStateException("موجودی حساب برای این عملیات کافی نیست.")
+                    }
+                }
                 db.execSQL("UPDATE accounts SET balance=balance+? WHERE name=?", arrayOf(delta,name))
+            }
+            fun changePerson(name:String, delta:Long) {
+                require(name.isNotBlank()) { "طرف حساب را مشخص کنید." }
+                db.execSQL("INSERT OR IGNORE INTO people(name,balance) VALUES(?,0)", arrayOf(name))
+                db.execSQL("UPDATE people SET balance=balance+? WHERE name=?", arrayOf(delta,name))
             }
             when(kind) {
                 "درآمد" -> change(destination.ifBlank { source }, amount)
                 "هزینه" -> change(source, -amount)
                 "انتقال" -> { change(source,-amount); change(destination,amount) }
-                "قرض پرداختی" -> change(source,-amount)
-                "قرض دریافتی" -> change(destination.ifBlank { source },amount)
+                "قرض پرداختی" -> { change(source,-amount); changePerson(person,-amount) }
+                "قرض دریافتی" -> { change(destination.ifBlank { source },amount); changePerson(person,amount) }
                 "افتتاح حساب" -> change(destination,amount)
-                "خرید نسیه" -> {
-                    if(person.isNotBlank()) {
-                        val values=ContentValues().apply { put("balance",amount) }
-                        val updated=db.update("people",values,"name=?",arrayOf(person))
-                        if(updated==0) {
-                            val personValues=ContentValues().apply { put("name",person); put("balance",amount) }
-                            db.insertOrThrow("people",null,personValues)
-                        }
-                    }
-                }
+                "خرید نسیه" -> changePerson(person,amount)
+                "تسویه بدهی" -> { change(source,-amount); changePerson(person,-amount) }
+                "دریافت طلب" -> { change(destination,amount); changePerson(person,amount) }
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
@@ -139,7 +143,7 @@ class MainActivity : Activity(), RecognitionListener {
         root.addView(button("🎙 شروع / توقف شنیدن فرمان",::listen))
         root.addView(button("تجزیه فرمان تایپی / صوتی و پر کردن کادرها",::parseCommand))
         root.addView(label("نوع عملیات"))
-        kind=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("درآمد","هزینه","انتقال","قرض پرداختی","قرض دریافتی","افتتاح حساب","خرید نسیه")) }; root.addView(kind)
+        kind=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("درآمد","هزینه","انتقال","قرض پرداختی","قرض دریافتی","تسویه بدهی","دریافت طلب","افتتاح حساب","خرید نسیه")) }; root.addView(kind)
         amount=field("مبلغ به تومان"); root.addView(label("مبلغ (تومان)")); root.addView(amount)
         source=field("حساب مبدأ"); root.addView(label("حساب مبدأ")); root.addView(source)
         destination=field("حساب مقصد"); root.addView(label("حساب مقصد")); root.addView(destination)
@@ -579,11 +583,12 @@ class MainActivity : Activity(), RecognitionListener {
             if(newName.isBlank()) { destination.error="نام بانک یا حساب را وارد کنید"; return }
             if(db.hasAccount(newName)) { destination.error="این حساب از قبل ثبت شده است"; return }
         }
-        if((k=="هزینه" || k=="انتقال" || k=="قرض پرداختی") && source.text.isBlank()) { source.error="حساب مبدأ را مشخص کنید"; return }
+        if((k=="هزینه" || k=="انتقال" || k=="قرض پرداختی" || k=="تسویه بدهی") && source.text.isBlank()) { source.error="حساب مبدأ را مشخص کنید"; return }
         if(k=="انتقال" && destination.text.isBlank()) { destination.error="حساب مقصد را مشخص کنید"; return }
-        if(k=="درآمد" && destination.text.isBlank()) { destination.error="حساب مقصد را مشخص کنید"; return }
-        if(k=="خرید نسیه" && person.text.isBlank()) { person.error="نام فروشنده / طلبکار را مشخص کنید"; return }
-        db.addEntry(k,n,source.text.toString().trim(),destination.text.toString().trim(),person.text.toString().trim(),note.text.toString().trim())
+        if(k in listOf("درآمد","قرض دریافتی","دریافت طلب") && destination.text.isBlank()) { destination.error="حساب مقصد را مشخص کنید"; return }
+        if(k in listOf("خرید نسیه","قرض پرداختی","قرض دریافتی","تسویه بدهی","دریافت طلب") && person.text.isBlank()) { person.error="نام شخص یا فروشگاه را مشخص کنید"; return }
+        try { db.addEntry(k,n,source.text.toString().trim(),destination.text.toString().trim(),person.text.toString().trim(),note.text.toString().trim()) }
+        catch(e:Exception) { Toast.makeText(this,e.message ?: "ثبت تراکنش انجام نشد.",Toast.LENGTH_LONG).show(); return }
         Toast.makeText(this,"تراکنش ثبت شد.",Toast.LENGTH_SHORT).show()
         command.text.clear(); amount.text.clear(); source.text.clear(); destination.text.clear(); person.text.clear(); note.text.clear(); refresh()
     }
@@ -595,7 +600,7 @@ class MainActivity : Activity(), RecognitionListener {
         db.readableDatabase.rawQuery("SELECT COALESCE(SUM(CASE WHEN balance>0 THEN balance ELSE 0 END),0), COALESCE(SUM(CASE WHEN balance<0 THEN -balance ELSE 0 END),0) FROM people",null).use { c ->
             if(c.moveToFirst()) { debt=c.getLong(0); credit=c.getLong(1) }
         }
-        dashboard.text="دارایی خالص: \${f.format(bank+credit-debt)} تومان\nموجودی بانک‌ها: \${f.format(bank)} تومان\nمجموع بدهکاری من: \${f.format(debt)} تومان\nمجموع بستانکاری من: \${f.format(credit)} تومان"
+        dashboard.text="دارایی خالص: ${f.format(bank+credit-debt)} تومان\nموجودی بانک‌ها: ${f.format(bank)} تومان\nمجموع بدهکاری من: ${f.format(debt)} تومان\nمجموع بستانکاری من: ${f.format(credit)} تومان"
         recent.text=db.recent().joinToString("\\n").ifBlank { "هنوز تراکنشی ثبت نشده است." }
     }
 }
