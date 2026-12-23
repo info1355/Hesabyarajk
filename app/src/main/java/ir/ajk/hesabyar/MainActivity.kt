@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.Bundle
+import android.view.View
 import android.speech.RecognizerIntent
 import android.widget.*
 import androidx.core.app.ActivityCompat
@@ -75,7 +76,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         db=LedgerDb(this)
-        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(20,18,20,24); layoutDirection=LinearLayout.LayoutDirection.RTL }
+        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(20,18,20,24); layoutDirection=View.LAYOUT_DIRECTION_RTL }
         val scroll=ScrollView(this); scroll.addView(root)
         root.addView(TextView(this).apply { text="حساب‌یار AJK"; textSize=27f; setTextColor(0xFF006B45.toInt()); setPadding(0,4,0,8) })
         dashboard=label(""); root.addView(dashboard)
