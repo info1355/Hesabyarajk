@@ -18,7 +18,6 @@ import org.vosk.Model
 import org.vosk.Recognizer
 import org.vosk.android.RecognitionListener
 import org.vosk.android.SpeechService
-import org.vosk.android.StorageService
 import android.widget.*
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -280,7 +279,7 @@ class MainActivity : Activity(), RecognitionListener {
             return
         }
         try {
-            val recognizer=Recognizer(offlineModel,16000.0f)
+            val recognizer=Recognizer(offlineModel!!,16000.0f)
             speechService=SpeechService(recognizer,16000.0f)
             speechService?.startListening(this)
             Toast.makeText(this,"حالت آفلاین آماده شنیدن فرمان فارسی است.",Toast.LENGTH_LONG).show()
@@ -292,7 +291,7 @@ class MainActivity : Activity(), RecognitionListener {
     private fun speechText(hypothesis:String):String {
         return try { JSONObject(hypothesis).optString("text","").trim() } catch(_:Exception) { hypothesis.trim() }
     }
-    override fun onResult(hypothesis:String) { acceptSpeech(hypothesis) }
+    override fun onResult(hypothesis:String) { }
     override fun onFinalResult(hypothesis:String) { acceptSpeech(hypothesis) }
     override fun onPartialResult(hypothesis:String) { }
     private fun acceptSpeech(hypothesis:String) {
