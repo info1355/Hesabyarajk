@@ -24,11 +24,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Download Persian offline speech model
-        run: |
-          mkdir -p app/src/main/assets
-          curl --fail --location --retry 3 --output app/src/main/assets/model-fa.zip https://alphacephei.com/vosk/models/vosk-model-small-fa-0.42.zip
-          unzip -t app/src/main/assets/model-fa.zip
       - name: Build debug APK
         run: gradle --no-daemon clean assembleDebug
       - name: Verify APK exists
