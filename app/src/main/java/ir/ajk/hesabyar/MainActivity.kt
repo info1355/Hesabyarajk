@@ -289,95 +289,169 @@ class MainActivity : Activity(), RecognitionListener {
             value.typeface=android.graphics.Typeface.DEFAULT_BOLD
             value.setPadding(0,dp(6),0,0); addView(value)
         }
+
+    private lateinit var parsedPanel: LinearLayout
+    private fun page(title:String,subtitle:String=""):Pair<ScrollView,LinearLayout> {
+        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(14),dp(16),dp(28)); layoutDirection=View.LAYOUT_DIRECTION_RTL; setBackgroundColor(0xFFF3F7F4.toInt()) }
+        val head=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL; setPadding(dp(12),dp(10),dp(12),dp(10)); background=rounded(deepJade) }
+        head.addView(TextView(this).apply { text="‹"; textSize=32f; setTextColor(-1); gravity=android.view.Gravity.CENTER; setOnClickListener { showHome() } },LinearLayout.LayoutParams(dp(42),dp(48)))
+        val titles=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        titles.addView(TextView(this).apply { text=title; textSize=21f; setTextColor(-1); typeface=android.graphics.Typeface.DEFAULT_BOLD })
+        if(subtitle.isNotBlank()) titles.addView(TextView(this).apply { text=subtitle; textSize=12f; setTextColor(0xFFD5E9DF.toInt()) })
+        head.addView(titles); root.addView(head)
+        return ScrollView(this).apply { isFillViewport=true; addView(root) } to root
+    }
+    private fun panel(title:String):LinearLayout = LinearLayout(this).apply {
+        orientation=LinearLayout.VERTICAL; setPadding(dp(14),dp(12),dp(14),dp(12)); background=rounded(-1,0xFFE0EAE3.toInt()); elevation=dp(1).toFloat()
+        addView(TextView(this@MainActivity).apply { text=title; textSize=15f; setTextColor(deepJade); typeface=android.graphics.Typeface.DEFAULT_BOLD; setPadding(0,0,0,dp(8)) })
+    }
+    private fun actionRow(title:String,detail:String,action:()->Unit)=LinearLayout(this).apply {
+        orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL; setPadding(dp(12),dp(12),dp(12),dp(12)); background=rounded(-1,0xFFDCE7E0.toInt())
+        val t=LinearLayout(this@MainActivity).apply { orientation=LinearLayout.VERTICAL }
+        t.addView(TextView(this@MainActivity).apply { text=title; textSize=15f; setTextColor(ink); typeface=android.graphics.Typeface.DEFAULT_BOLD })
+        t.addView(TextView(this@MainActivity).apply { text=detail; textSize=11f; setTextColor(muted); setPadding(0,dp(3),0,0) })
+        addView(t,LinearLayout.LayoutParams(0,-2,1f)); addView(TextView(this@MainActivity).apply { text="›"; textSize=27f; setTextColor(jade) })
+        setOnClickListener { action() }
+    }
     override fun onCreate(savedInstanceState:Bundle?) {
-        super.onCreate(savedInstanceState)
-        db=LedgerDb(this)
-        window.statusBarColor=deepJade
-        window.navigationBarColor=0xFFF4F7F5.toInt()
+        super.onCreate(savedInstanceState); db=LedgerDb(this)
+        window.statusBarColor=deepJade; window.navigationBarColor=0xFFF3F7F4.toInt()
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        val root=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(14),dp(16),dp(24))
-            layoutDirection=View.LAYOUT_DIRECTION_RTL; setBackgroundColor(0xFFF4F7F5.toInt())
-        }
-        val scroll=ScrollView(this).apply { isFillViewport=true; addView(root) }
-        val header=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(20),dp(20),dp(20))
-            background=rounded(deepJade); elevation=dp(3).toFloat()
-        }
-        header.addView(TextView(this).apply {
-            text="حساب‌یار AJK"; textSize=27f; setTextColor(0xFFFFFFFF.toInt())
-            typeface=android.graphics.Typeface.DEFAULT_BOLD
-        })
-        header.addView(TextView(this).apply {
-            text="مدیریت هوشمند امور مالی شخصی"; textSize=13f
-            setTextColor(0xFFD5E9DF.toInt()); setPadding(0,dp(5),0,0)
-        })
-        root.addView(header)
-        root.addView(label("نمای کلی دارایی"))
-        netValue=TextView(this); bankValue=TextView(this)
-        debtValue=TextView(this); creditValue=TextView(this)
-        val row1=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
-        row1.addView(metricCard("دارایی خالص",netValue),LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f).apply { marginEnd=dp(6) })
-        row1.addView(metricCard("موجودی بانک‌ها",bankValue),LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f).apply { marginStart=dp(6) })
-        root.addView(row1)
-        val row2=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setPadding(0,dp(10),0,0) }
-        row2.addView(metricCard("بدهی من",debtValue),LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f).apply { marginEnd=dp(6) })
-        row2.addView(metricCard("طلب من",creditValue),LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f).apply { marginStart=dp(6) })
-        root.addView(row2)
-        root.addView(label("مدیریت اطلاعات پایه"))
-        root.addView(button("🏦  مدیریت بانک‌ها و حساب‌ها",::showAccounts))
-        root.addView(button("👥  مدیریت اشخاص و طرف‌حساب‌ها",::showPeople))
-        root.addView(button("🧾  مدیریت قبوض و پرداخت‌ها",::showBills))
-        root.addView(label("دستیار صوتی فارسی"))
-        speechMode=Spinner(this).apply {
-            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("آنلاین","آفلاین"))
-            background=rounded(0xFFFFFFFF.toInt(),0xFFDCE7E0.toInt()); setPadding(dp(10),dp(4),dp(10),dp(4))
-        }
-        root.addView(speechMode)
-        downloadStatus=label("وضعیت بسته آفلاین: هنوز بررسی نشده است"); root.addView(downloadStatus)
-        downloadProgress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply { max=100; progress=0; visibility=View.GONE }
-        root.addView(downloadProgress,LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT))
-        root.addView(button("دریافت و آماده‌سازی بسته صوتی آفلاین",::downloadOrPrepareModel))
-        root.addView(TextView(this).apply {
-            text="پس از دریافت یک‌باره مدل، تشخیص گفتار فارسی بدون اینترنت انجام می‌شود."
-            textSize=12f; setTextColor(muted); setPadding(0,dp(7),0,0)
-        })
-        root.addView(label("فرمان صوتی یا تایپ مستقیم"))
-        command=field("مثال: پنج میلیون تومان به حساب مهر واریز کن"); root.addView(command)
-        speechStatus=label("وضعیت میکروفون: آماده"); root.addView(speechStatus)
-        root.addView(button("🎙 شروع / توقف شنیدن فرمان",::listen))
-        root.addView(button("تجزیه فرمان و تکمیل کادرها",::parseCommand))
-        root.addView(label("ثبت تراکنش"))
-        kind=Spinner(this).apply {
-            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,
-                listOf("درآمد","هزینه","انتقال","قرض پرداختی","قرض دریافتی","تسویه بدهی","دریافت طلب","افتتاح حساب","خرید نسیه"))
-            background=rounded(0xFFFFFFFF.toInt(),0xFFDCE7E0.toInt()); setPadding(dp(10),dp(4),dp(10),dp(4))
-        }
-        root.addView(label("نوع عملیات")); root.addView(kind)
-        amount=field("مبلغ را به تومان وارد کنید"); root.addView(label("مبلغ (تومان)")); root.addView(amount)
-        source=field("حساب مبدأ"); root.addView(label("حساب مبدأ")); root.addView(source)
-        destination=field("حساب مقصد"); root.addView(label("حساب مقصد")); root.addView(destination)
-        person=field("نام شخص یا فروشگاه"); root.addView(label("طرف حساب")); root.addView(person)
-        note=field("توضیحات تکمیلی"); root.addView(label("توضیحات")); root.addView(note)
-        root.addView(button("✓  تأیید و ثبت تراکنش",::saveEntry))
+        showHome()
+    }
+    private fun showHome() {
+        val (scroll,root)=page("حساب‌یار AJK","حسابداری شخصی هوشمند • تومان")
+        val hero=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=android.view.Gravity.CENTER; setPadding(dp(16),dp(20),dp(16),dp(20)); background=rounded(deepJade) }
+        hero.addView(TextView(this).apply { text="AJK"; textSize=38f; setTextColor(-1); typeface=android.graphics.Typeface.DEFAULT_BOLD; gravity=android.view.Gravity.CENTER })
+        hero.addView(TextView(this).apply { text="حسابداری شخصی هوشمند"; textSize=14f; setTextColor(0xFFD5E9DF.toInt()); gravity=android.view.Gravity.CENTER })
+        root.addView(hero); root.addView(label("نمای کلی دارایی"))
+        netValue=TextView(this); bankValue=TextView(this); debtValue=TextView(this); creditValue=TextView(this)
+        val r1=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
+        r1.addView(metricCard("دارایی خالص",netValue),LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)})
+        r1.addView(metricCard("موجودی بانک‌ها",bankValue),LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(5)})
+        root.addView(r1)
+        val r2=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setPadding(0,dp(8),0,0) }
+        r2.addView(metricCard("بدهی من",debtValue),LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)})
+        r2.addView(metricCard("طلب من",creditValue),LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(5)})
+        root.addView(r2); root.addView(label("عملیات اصلی"))
+        root.addView(actionRow("🎙 فرمان صوتی","ثبت فرمان در صفحه جداگانه",::showVoicePage))
+        root.addView(actionRow("🏦 مدیریت بانک‌ها","ثبت و ویرایش بانک و حساب",::showAccountsPage))
+        root.addView(actionRow("👥 مدیریت اشخاص","افراد، فروشگاه‌ها، بدهی و طلب",::showPeoplePage))
+        root.addView(actionRow("🧾 قبوض و پرداخت‌ها","آب، برق، گاز، تلفن و اینترنت",::showBillsPage))
+        root.addView(actionRow("↔ ثبت تراکنش","درآمد، هزینه، انتقال و قرض",::showTransactionPage))
         root.addView(label("آخرین تراکنش‌ها"))
-        recent=TextView(this).apply {
-            textSize=14f; setTextColor(ink); setPadding(dp(14),dp(12),dp(14),dp(12))
-            background=rounded(0xFFFFFFFF.toInt(),0xFFE2EBE5.toInt())
-        }
-        root.addView(recent)
-        root.addView(TextView(this).apply {
-            text="حساب‌یار AJK  •  اطلاعات شما روی همین دستگاه نگهداری می‌شود."
-            textSize=11f; setTextColor(muted); gravity=android.view.Gravity.CENTER
-            setPadding(0,dp(20),0,dp(8))
-        })
+        recent=TextView(this).apply { textSize=13f; setTextColor(ink); setPadding(dp(12),dp(12),dp(12),dp(12)); background=rounded(-1,0xFFE0EAE3.toInt()) }
+        root.addView(recent); setContentView(scroll); refresh()
+    }
+    private fun entryFields(target:LinearLayout) {
+        kind=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("درآمد","هزینه","انتقال","قرض پرداختی","قرض دریافتی","تسویه بدهی","دریافت طلب","افتتاح حساب","خرید نسیه")); background=rounded(-1,0xFFDCE7E0.toInt()) }
+        amount=field("مبلغ به تومان"); source=field("حساب مبدأ"); destination=field("حساب مقصد"); person=field("شخص یا فروشگاه"); note=field("توضیحات")
+        target.addView(label("نوع عملیات")); target.addView(kind)
+        target.addView(label("مبلغ (تومان)")); target.addView(amount)
+        target.addView(label("حساب مبدأ")); target.addView(source)
+        target.addView(label("حساب مقصد")); target.addView(destination)
+        target.addView(label("شخص یا فروشگاه")); target.addView(person)
+        target.addView(label("توضیحات")); target.addView(note)
+        target.addView(button("✓ تأیید و ثبت تراکنش",::saveEntry))
+    }
+    private fun showTransactionPage() {
+        val (scroll,root)=page("ثبت تراکنش","فرم مستقل ثبت عملیات مالی")
+        val card=panel("اطلاعات تراکنش"); entryFields(card); root.addView(card); setContentView(scroll)
+    }
+    private fun showVoicePage() {
+        val (scroll,root)=page("فرمان صوتی فارسی","تشخیص آنلاین یا آفلاین")
+        val settings=panel("تنظیمات دستیار")
+        speechMode=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("آنلاین","آفلاین")); background=rounded(-1,0xFFDCE7E0.toInt()) }
+        settings.addView(label("روش تشخیص")); settings.addView(speechMode)
+        downloadStatus=label("وضعیت بسته آفلاین: بررسی نشده"); settings.addView(downloadStatus)
+        downloadProgress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply { max=100; visibility=View.GONE }
+        settings.addView(downloadProgress,LinearLayout.LayoutParams(-1,-2))
+        settings.addView(button("دریافت و آماده‌سازی بسته صوتی آفلاین",::downloadOrPrepareModel))
+        root.addView(settings)
+        val voice=panel("فرمان خود را بیان یا تایپ کنید")
+        command=field("مثال: پنج میلیون تومان به حساب مهر واریز کن"); voice.addView(command)
+        speechStatus=label("میکروفون آماده است"); voice.addView(speechStatus)
+        voice.addView(button("🎙 شروع / توقف شنیدن فرمان",::listen))
+        voice.addView(button("تجزیه فرمان و نمایش کادرهای ویرایش",::parseCommand))
+        root.addView(voice)
+        parsedPanel=panel("بررسی و ویرایش عملیات")
+        entryFields(parsedPanel); parsedPanel.visibility=View.GONE; root.addView(parsedPanel)
         setContentView(scroll)
-        refresh()
-        if(modelDirectory().isDirectory && File(modelDirectory(),"am").isDirectory)
-            downloadStatus.text="وضعیت بسته آفلاین: نصب‌شده و آماده بارگذاری"
-        else downloadStatus.text="وضعیت بسته آفلاین: نیازمند دریافت"
+        downloadStatus.text=if(modelDirectory().isDirectory && File(modelDirectory(),"am").isDirectory) "بسته آفلاین نصب و آماده است" else "بسته آفلاین نیازمند دریافت است"
         offlineDownloadId=getSharedPreferences("speech",MODE_PRIVATE).getLong("download_id",-1L)
         if(offlineDownloadId!=-1L) mainHandler.post(downloadPoll)
+    }
+    private fun showAccountsPage() {
+        val (scroll,root)=page("مدیریت بانک‌ها","حساب‌ها و موجودی‌ها")
+        root.addView(button("＋ افزودن بانک یا حساب") { showAccountFormPage(null) })
+        db.accountRecords().forEach { r ->
+            val card=panel(r.name)
+            card.addView(TextView(this).apply { text=(r.bank+"  •  "+r.accountNo); textSize=12f; setTextColor(muted) })
+            card.addView(TextView(this).apply { text=NumberFormat.getNumberInstance(Locale("fa","IR")).format(r.balance)+" تومان"; textSize=19f; setTextColor(deepJade) })
+            card.addView(button("ویرایش") { showAccountFormPage(r) }); card.addView(button("حذف") { confirmDeleteAccount(r) }); root.addView(card)
+        }
+        setContentView(scroll)
+    }
+    private fun confirmDeleteAccount(r:AccountRecord) {
+        AlertDialog.Builder(this).setMessage("حساب "+r.name+" حذف شود؟")
+            .setPositiveButton("حذف") { _,_ -> try { db.deleteAccount(r.id); showAccountsPage() } catch(e:Exception) { Toast.makeText(this,e.message,Toast.LENGTH_LONG).show() } }
+            .setNegativeButton("انصراف",null).show()
+    }
+    private fun showAccountFormPage(r:AccountRecord?) {
+        val (scroll,root)=page(if(r==null)"افزودن حساب" else "ویرایش حساب","مشخصات بانک و حساب")
+        val card=panel("اطلاعات حساب")
+        val name=field("نام نمایشی حساب"); val bank=field("نام بانک"); val acc=field("شماره حساب"); val cardNo=field("شماره کارت")
+        val bal=field("موجودی افتتاحیه به تومان").apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER}
+        val notes=field("یادداشت")
+        name.setText(r?.name.orEmpty()); bank.setText(r?.bank.orEmpty()); acc.setText(r?.accountNo.orEmpty()); cardNo.setText(r?.cardNo.orEmpty()); notes.setText(r?.notes.orEmpty())
+        if(r!=null){bal.setText(r.balance.toString());bal.isEnabled=false}
+        inputLabel(card,"نام حساب",name);inputLabel(card,"نام بانک",bank);inputLabel(card,"شماره حساب",acc);inputLabel(card,"شماره کارت",cardNo);inputLabel(card,"موجودی",bal);inputLabel(card,"توضیحات",notes)
+        card.addView(button("ذخیره") { try { val n=if(r==null) normalized(bal.text.toString()).toLongOrNull()?:0L else r.balance; require(n>=0); db.saveAccount(r?.id?:0L,name.text.toString().trim(),bank.text.toString().trim(),acc.text.toString().trim(),cardNo.text.toString().trim(),n,notes.text.toString().trim()); showAccountsPage() } catch(e:Exception){Toast.makeText(this,e.message,Toast.LENGTH_LONG).show()} })
+        root.addView(card);setContentView(scroll)
+    }
+    private fun showPeoplePage() {
+        val (scroll,root)=page("مدیریت اشخاص","افراد، فروشگاه‌ها و طرف‌حساب‌ها")
+        root.addView(button("＋ افزودن شخص یا فروشگاه") { showPersonFormPage(null) })
+        db.personRecords().forEach { r ->
+            val full=(r.name+" "+r.surname).trim(); val state=if(r.balance>0)"بدهکار به من" else if(r.balance<0)"من بدهکارم" else "تسویه"
+            val card=panel(full); card.addView(TextView(this).apply{text=(r.phone+"  •  "+state);textSize=12f;setTextColor(muted)})
+            card.addView(button("ویرایش") { showPersonFormPage(r) }); card.addView(button("حذف") { confirmDeletePerson(r) });root.addView(card)
+        }
+        setContentView(scroll)
+    }
+    private fun confirmDeletePerson(r:PersonRecord) {
+        AlertDialog.Builder(this).setMessage("شخص "+r.name+" حذف شود؟").setPositiveButton("حذف"){_,_->try{db.deletePerson(r.id);showPeoplePage()}catch(e:Exception){Toast.makeText(this,e.message,Toast.LENGTH_LONG).show()}}.setNegativeButton("انصراف",null).show()
+    }
+    private fun showPersonFormPage(r:PersonRecord?) {
+        val (scroll,root)=page(if(r==null)"افزودن شخص" else "ویرایش شخص","مشخصات و اطلاعات تماس")
+        val card=panel("اطلاعات شخص")
+        val name=field("نام");val surname=field("نام خانوادگی");val phone=field("شماره تماس");val cardNo=field("شماره کارت");val address=field("نشانی");val notes=field("یادداشت")
+        name.setText(r?.name.orEmpty());surname.setText(r?.surname.orEmpty());phone.setText(r?.phone.orEmpty());cardNo.setText(r?.cardNo.orEmpty());address.setText(r?.address.orEmpty());notes.setText(r?.notes.orEmpty())
+        inputLabel(card,"نام",name);inputLabel(card,"نام خانوادگی",surname);inputLabel(card,"تلفن",phone);inputLabel(card,"شماره کارت",cardNo);inputLabel(card,"نشانی",address);inputLabel(card,"یادداشت",notes)
+        card.addView(button("ذخیره") { try{db.savePerson(r?.id?:0L,name.text.toString().trim(),surname.text.toString().trim(),phone.text.toString().trim(),cardNo.text.toString().trim(),address.text.toString().trim(),notes.text.toString().trim());showPeoplePage()}catch(e:Exception){Toast.makeText(this,e.message,Toast.LENGTH_LONG).show()} })
+        root.addView(card);setContentView(scroll)
+    }
+    private fun showBillsPage() {
+        val (scroll,root)=page("قبوض و پرداخت‌ها","آب، برق، گاز، تلفن، اینترنت و سایر")
+        root.addView(button("＋ ثبت قبض جدید") { showBillFormPage(null) })
+        db.billRecords().forEach { r ->
+            val card=panel(r.type+" • "+r.provider)
+            card.addView(TextView(this).apply{text=(if(r.paid)"پرداخت‌شده" else "پرداخت‌نشده")+"  •  "+NumberFormat.getNumberInstance(Locale("fa","IR")).format(r.amount)+" تومان";textSize=12f;setTextColor(muted)})
+            if(!r.paid){card.addView(button("ویرایش") { showBillFormPage(r) });card.addView(button("پرداخت") { showPayBill(r) });card.addView(button("حذف") { try{db.deleteBill(r.id);showBillsPage()}catch(e:Exception){Toast.makeText(this@MainActivity,e.message,Toast.LENGTH_LONG).show()} })}
+            root.addView(card)
+        }
+        setContentView(scroll)
+    }
+    private fun showBillFormPage(r:BillRecord?) {
+        val (scroll,root)=page(if(r==null)"ثبت قبض" else "ویرایش قبض","اطلاعات قبض و سررسید")
+        val card=panel("مشخصات قبض")
+        val types=listOf("آب","برق","گاز","تلفن ثابت","تلفن همراه","اینترنت","شارژ ساختمان","عوارض","سایر")
+        val type=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,types)}
+        val provider=field("شرکت خدماتی");val billId=field("شناسه قبض");val paymentId=field("شناسه پرداخت");val amountField=field("مبلغ به تومان").apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER};val due=field("تاریخ سررسید");val notes=field("توضیحات")
+        if(r!=null){type.setSelection(types.indexOf(r.type).coerceAtLeast(0));provider.setText(r.provider);billId.setText(r.billId);paymentId.setText(r.paymentId);amountField.setText(r.amount.toString());due.setText(r.dueDate);notes.setText(r.notes)}
+        card.addView(label("نوع قبض"));card.addView(type);inputLabel(card,"شرکت خدماتی",provider);inputLabel(card,"شناسه قبض",billId);inputLabel(card,"شناسه پرداخت",paymentId);inputLabel(card,"مبلغ (تومان)",amountField);inputLabel(card,"سررسید",due);inputLabel(card,"توضیحات",notes)
+        card.addView(button("ذخیره قبض") { try{db.saveBill(r?.id?:0L,type.selectedItem.toString(),provider.text.toString().trim(),billId.text.toString().trim(),paymentId.text.toString().trim(),normalized(amountField.text.toString()).toLongOrNull()?:0L,due.text.toString().trim(),notes.text.toString().trim());showBillsPage()}catch(e:Exception){Toast.makeText(this,e.message,Toast.LENGTH_LONG).show()} })
+        root.addView(card);setContentView(scroll)
     }
     private fun formColumn():LinearLayout = LinearLayout(this).apply {
         orientation=LinearLayout.VERTICAL
