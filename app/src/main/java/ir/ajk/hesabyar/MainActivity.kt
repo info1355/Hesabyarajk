@@ -993,7 +993,7 @@ class MainActivity : Activity(), RecognitionListener {
             text.contains("واریز") || text.contains("حقوق") || text.contains("درآمد") || text.contains("دریافت") -> "درآمد"
             else -> null
         }
-        val choices=listOf("درآمد","هزینه","انتقال","قرض پرداختی","قرض دریافتی","افتتاح حساب","خرید نسیه")
+        val choices=listOf("درآمد","هزینه","انتقال","قرض پرداختی","قرض دریافتی","تسویه بدهی","دریافت طلب","افتتاح حساب","خرید نسیه")
         if(selected!=null) kind.setSelection(choices.indexOf(selected))
 
         if(isOpening) {
@@ -1048,7 +1048,8 @@ class MainActivity : Activity(), RecognitionListener {
                 }
             }
         }
-        Toast.makeText(this,"فرمان تجزیه شد. کادرها را بررسی و در صورت نیاز ویرایش کنید؛ سپس ثبت را بزنید.",Toast.LENGTH_LONG).show()
+        if(this::parsedPanel.isInitialized) parsedPanel.visibility=View.VISIBLE
+        Toast.makeText(this,"فرمان تجزیه شد؛ اطلاعات را بررسی و ویرایش کنید.",Toast.LENGTH_LONG).show()
     }
     private fun saveEntry() {
         val n=normalized(amount.text.toString()).toLongOrNull()
@@ -1066,7 +1067,9 @@ class MainActivity : Activity(), RecognitionListener {
         try { db.addEntry(k,n,source.text.toString().trim(),destination.text.toString().trim(),person.text.toString().trim(),note.text.toString().trim()) }
         catch(e:Exception) { Toast.makeText(this,e.message ?: "ثبت تراکنش انجام نشد.",Toast.LENGTH_LONG).show(); return }
         Toast.makeText(this,"تراکنش ثبت شد.",Toast.LENGTH_SHORT).show()
-        command.text.clear(); amount.text.clear(); source.text.clear(); destination.text.clear(); person.text.clear(); note.text.clear(); refresh()
+        if(this::command.isInitialized) command.text.clear()
+        amount.text.clear(); source.text.clear(); destination.text.clear(); person.text.clear(); note.text.clear()
+        showHome()
     }
     private fun refresh() {
         val f=NumberFormat.getNumberInstance(Locale("fa","IR"))
