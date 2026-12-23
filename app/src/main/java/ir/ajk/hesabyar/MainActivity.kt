@@ -28,14 +28,21 @@ import java.util.zip.ZipInputStream
 import java.text.NumberFormat
 import java.util.Locale
 
-private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 1) {
+private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE accounts(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, balance INTEGER NOT NULL DEFAULT 0)")
-        db.execSQL("CREATE TABLE people(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, phone TEXT DEFAULT '')")
+        db.execSQL("CREATE TABLE people(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, phone TEXT DEFAULT "", balance INTEGER NOT NULL DEFAULT 0)
         db.execSQL("CREATE TABLE entries(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,amount INTEGER NOT NULL,source TEXT DEFAULT '',destination TEXT DEFAULT '',person TEXT DEFAULT '',note TEXT DEFAULT '',created_at INTEGER NOT NULL)")
         db.execSQL("INSERT INTO accounts(name,balance) VALUES('نقدی',0)")
     }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if(oldVersion < 2) {
+            try { db.execSQL("ALTER TABLE people ADD COLUMN balance INTEGER NOT NULL DEFAULT 0") } catch(_:Exception) {}
+        }
+    }
+    fun hasAccount(name:String):Boolean {
+        readableDatabase.rawQuery("SELECT 1 FROM accounts WHERE name=?", arrayOf(name)).use { return it.moveToFirst() }
+    }
     fun accounts(): List<String> {
         val out= mutableListOf<String>(); readableDatabase.rawQuery("SELECT name FROM accounts ORDER BY id",null).use { c -> while(c.moveToNext()) out.add(c.getString(0)) }; return out
     }
@@ -57,6 +64,10 @@ private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 1
                 "انتقال" -> { change(source,-amount); change(destination,amount) }
                 "قرض پرداختی" -> change(source,-amount)
                 "قرض دریافتی" -> change(destination.ifBlank { source },amount)
+                "افتتاح حساب" -> change(destination,amount)
+                "خرید نسیه" -> {
+                    if(person.isNotBlank()) db.execSQL("INSERT INTO people(name,balance) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET balance=balance+excluded.balance", arrayOf(person,amount))
+                }
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
@@ -103,12 +114,12 @@ class MainActivity : Activity(), RecognitionListener {
         speechMode=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("آنلاین","آفلاین")) }; root.addView(speechMode)
         root.addView(button("دریافت / آماده‌سازی بسته صوتی آفلاین (حدود ۵۳ مگابایت)",::downloadOrPrepareModel))
         root.addView(label("حالت آنلاین به سرویس گفتار گوشی و اینترنت وابسته است؛ حالت آفلاین پس از دریافت یک‌باره بسته، بدون اینترنت کار می‌کند."))
-        root.addView(label("فرمان صوتی یا نوشتاری"))
-        command=field("مثلاً: بیست هزار تومان از نورا برداشت کن و به عباس بده"); root.addView(command)
+        root.addView(label("فرمان صوتی یا تایپ مستقیم فرمان"))
+        command=field("فرمان را اینجا تایپ کنید؛ مثال: پنج میلیون تومان به حساب مهر واریز کن"); root.addView(command)
         root.addView(button("🎙 دریافت فرمان صوتی",::listen))
-        root.addView(button("تجزیه فرمان و پر کردن کادرها",::parseCommand))
+        root.addView(button("تجزیه فرمان تایپی / صوتی و پر کردن کادرها",::parseCommand))
         root.addView(label("نوع عملیات"))
-        kind=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("درآمد","هزینه","انتقال","قرض پرداختی","قرض دریافتی")) }; root.addView(kind)
+        kind=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("درآمد","هزینه","انتقال","قرض پرداختی","قرض دریافتی","افتتاح حساب","خرید نسیه")) }; root.addView(kind)
         amount=field("مبلغ به تومان"); root.addView(label("مبلغ (تومان)")); root.addView(amount)
         source=field("حساب مبدأ"); root.addView(label("حساب مبدأ")); root.addView(source)
         destination=field("حساب مقصد"); root.addView(label("حساب مقصد")); root.addView(destination)
