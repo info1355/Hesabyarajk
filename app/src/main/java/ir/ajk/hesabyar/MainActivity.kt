@@ -359,27 +359,122 @@ class MainActivity : Activity(), RecognitionListener {
         val map=mapOf('۰' to '0','۱' to '1','۲' to '2','۳' to '3','۴' to '4','۵' to '5','۶' to '6','۷' to '7','۸' to '8','۹' to '9','٠' to '0','١' to '1','٢' to '2','٣' to '3','٤' to '4','٥' to '5','٦' to '6','٧' to '7','٨' to '8','٩' to '9')
         return s.map { map[it] ?: it }.joinToString("").replace(",","").replace("٬","")
     }
+    private fun cleanFa(s:String):String =
+        s.replace('ي','ی').replace('ك','ک').replace('ۀ','ه').replace('ة','ه')
+            .replace('‌',' ').replace('ـ',' ').replace(Regex("[،؛,.!?؟]")," ")
+            .replace(Regex("\\s+")," ").trim()
+
+    private fun parsePersianAmount(text:String):Long? {
+        val t=cleanFa(normalized(text))
+        val words=mapOf(
+            "صفر" to 0L,"یک" to 1L,"يه" to 1L,"دو" to 2L,"سه" to 3L,"چهار" to 4L,"پنج" to 5L,
+            "شش" to 6L,"شیش" to 6L,"هفت" to 7L,"هشت" to 8L,"نه" to 9L,"ده" to 10L,
+            "یازده" to 11L,"دوازده" to 12L,"سیزده" to 13L,"چهارده" to 14L,"پانزده" to 15L,
+            "شانزده" to 16L,"هفده" to 17L,"هجده" to 18L,"نوزده" to 19L,
+            "بیست" to 20L,"سی" to 30L,"چهل" to 40L,"پنجاه" to 50L,"شصت" to 60L,
+            "هفتاد" to 70L,"هشتاد" to 80L,"نود" to 90L,
+            "صد" to 100L,"یکصد" to 100L,"دویست" to 200L,"سیصد" to 300L,
+            "چهارصد" to 400L,"پانصد" to 500L,"ششصد" to 600L,"هفتصد" to 700L,
+            "هشتصد" to 800L,"نهصد" to 900L
+        )
+        var total=0L
+        var group=0L
+        var active=false
+        var found=false
+        for(token in t.split(" ")) {
+            val digits=token.replace(",","").replace("٬","").toLongOrNull()
+            when {
+                digits!=null -> { group+=digits; active=true; found=true }
+                words.containsKey(token) -> { group+=words[token]!!; active=true; found=true }
+                token=="هزار" -> { total+=maxOf(1L,group)*1000L; group=0; active=true; found=true }
+                token=="میلیون" || token=="میلیونی" -> { total+=maxOf(1L,group)*1000000L; group=0; active=true; found=true }
+                token=="میلیارد" -> { total+=maxOf(1L,group)*1000000000L; group=0; active=true; found=true }
+                active -> break
+            }
+        }
+        if(!found) return null
+        val value=total+group
+        return if(value>0L) value else null
+    }
+
     private fun parseCommand() {
         val raw=command.text.toString().trim()
-        val t=normalized(raw)
-        val number=Regex("\\d+").find(t)?.value?.toLongOrNull()
-        if(number!=null) amount.setText(number.toString())
-        val lower=raw
+        if(raw.isBlank()) { command.error="ابتدا فرمان را تایپ یا ضبط کنید"; return }
+        val text=cleanFa(raw)
+        val amountValue=parsePersianAmount(text)
+        if(amountValue!=null) amount.setText(amountValue.toString())
+
+        val isTransfer=text.contains("انتقال") || (text.contains("از حساب") && text.contains("به حساب"))
+        val isOpening=(text.contains("ایجاد") || text.contains("افتتاح") || text.contains("بساز")) &&
+            (text.contains("بانک") || text.contains("حساب")) && (text.contains("موجودی اولیه") || text.contains("با موجودی"))
+        val isCreditPurchase=(text.contains("خرید") || text.contains("خریدم")) &&
+            (text.contains("نسیه") || text.contains("بصورت نسیه") || text.contains("به صورت نسیه"))
         val selected=when {
-            listOf("انتقال","جابجا","واریز به حساب","از حساب.*به حساب").any { Regex(it).containsMatchIn(lower) } -> "انتقال"
-            listOf("هزینه","خرید","پرداخت","برداشت").any { lower.contains(it) } -> "هزینه"
-            listOf("قرض","وام دادم","قرض دادم").any { lower.contains(it) } -> "قرض پرداختی"
-            listOf("قرض گرفتم","وام گرفتم").any { lower.contains(it) } -> "قرض دریافتی"
-            listOf("درآمد","دریافت کردم","حقوق").any { lower.contains(it) } -> "درآمد"
+            isOpening -> "افتتاح حساب"
+            isTransfer -> "انتقال"
+            isCreditPurchase -> "خرید نسیه"
+            text.contains("قرض گرفتم") || text.contains("وام گرفتم") -> "قرض دریافتی"
+            text.contains("قرض دادم") || text.contains("وام دادم") -> "قرض پرداختی"
+            text.contains("خرید") || text.contains("پرداخت") || text.contains("برداشت") || text.contains("هزینه") -> "هزینه"
+            text.contains("واریز") || text.contains("حقوق") || text.contains("درآمد") || text.contains("دریافت") -> "درآمد"
             else -> null
         }
-        if(selected!=null) kind.setSelection(listOf("درآمد","هزینه","انتقال","قرض پرداختی","قرض دریافتی").indexOf(selected))
-        db.accounts().firstOrNull { lower.contains(it) }?.let { source.setText(it) }
-        val names=Regex("(?:برای|به)\\s+([آ-یء-ي]+(?:\\s+[آ-یء-ي]+){0,2})").find(lower)?.groupValues?.get(1)
-        if(names!=null) person.setText(names)
-        if(lower.contains("برای") || lower.contains("به حساب")) destination.setText(names ?: "")
-        note.setText(raw)
-        Toast.makeText(this,"اطلاعات تا حد امکان استخراج شد؛ همه کادرها را بررسی و اصلاح کنید.",Toast.LENGTH_LONG).show()
+        val choices=listOf("درآمد","هزینه","انتقال","قرض پرداختی","قرض دریافتی","افتتاح حساب","خرید نسیه")
+        if(selected!=null) kind.setSelection(choices.indexOf(selected))
+
+        if(isOpening) {
+            val name=Regex("(?:ایجاد|افتتاح|بساز)\\s*(?:بانک|حساب)?\\s*(.+?)\\s+با\\s+موجودی").find(text)?.groupValues?.get(1)?.trim()
+                ?: Regex("(?:بانک|حساب)\\s+(.+?)\\s+با\\s+موجودی").find(text)?.groupValues?.get(1)?.trim()
+            if(!name.isNullOrBlank()) {
+                destination.setText(name)
+                source.setText("")
+                person.setText("")
+                note.setText("افتتاح حساب $name")
+            }
+        } else if(isTransfer) {
+            val from=Regex("از\\s+(?:حساب\\s+)?(.+?)\\s+به\\s+(?:حساب\\s+)?").find(text)?.groupValues?.get(1)?.trim()
+            val to=Regex("به\\s+(?:حساب\\s+)?(.+?)(?:\\s+مبلغ|$)").find(text)?.groupValues?.get(1)?.trim()
+            if(!from.isNullOrBlank()) source.setText(from)
+            if(!to.isNullOrBlank()) destination.setText(to)
+            person.setText("")
+            note.setText("انتقال بین حساب‌ها")
+        } else if(selected=="درآمد") {
+            val to=Regex("به\\s+حساب\\s+(.+?)(?:\\s+مبلغ|$)").find(text)?.groupValues?.get(1)?.trim()
+                ?: Regex("حساب\\s+(.+?)\\s+مبلغ").find(text)?.groupValues?.get(1)?.trim()
+            if(!to.isNullOrBlank()) destination.setText(to)
+            source.setText("")
+            note.setText(if(text.contains("حقوق")) "حقوق" else "واریزی")
+        } else {
+            val fromAccount=Regex("(?:پرداخت از|از بانک|از حساب)\\s+(.+?)(?:\\s+بابت|\\s+و\\s+پرداخت|$)").find(text)?.groupValues?.get(1)?.trim()
+            if(!fromAccount.isNullOrBlank()) source.setText(fromAccount.removePrefix("حساب ").trim())
+            val payee=if(text.contains("خرید")) {
+                Regex("از\\s+(.+?)(?:\\s+و\\s+پرداخت|\\s+بصورت|\\s+به صورت|$)").find(text)?.groupValues?.get(1)?.trim()
+            } else {
+                Regex("به\\s+(.+?)(?:\\s+بابت|\\s+برای|$)").find(text)?.groupValues?.get(1)?.trim()
+            }
+            if(!payee.isNullOrBlank() && !payee.startsWith("حساب ")) person.setText(payee)
+            val item=when {
+                text.contains("بابت") -> text.substringAfter("بابت").trim()
+                text.contains("خرید") -> Regex("تومان\\s+(.+?)\\s+از\\s+").find(text)?.groupValues?.get(1)?.trim().orEmpty()
+                else -> ""
+            }
+            if(item.isNotBlank()) note.setText(item)
+            else if(isCreditPurchase) note.setText("خرید نسیه")
+        }
+
+        db.accounts().forEach { account ->
+            if(text.contains(cleanFa(account))) {
+                when {
+                    isTransfer -> {
+                        if(source.text.isBlank()) source.setText(account)
+                        else if(destination.text.isBlank()) destination.setText(account)
+                    }
+                    selected=="درآمد" -> destination.setText(account)
+                    selected=="هزینه" && source.text.isBlank() -> source.setText(account)
+                }
+            }
+        }
+        Toast.makeText(this,"فرمان تجزیه شد. کادرها را بررسی و در صورت نیاز ویرایش کنید؛ سپس ثبت را بزنید.",Toast.LENGTH_LONG).show()
     }
     private fun saveEntry() {
         val n=normalized(amount.text.toString()).toLongOrNull()
