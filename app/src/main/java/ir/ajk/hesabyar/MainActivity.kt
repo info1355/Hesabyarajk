@@ -583,9 +583,9 @@ class MainActivity : Activity(), RecognitionListener {
             if(newName.isBlank()) { destination.error="نام بانک یا حساب را وارد کنید"; return }
             if(db.hasAccount(newName)) { destination.error="این حساب از قبل ثبت شده است"; return }
         }
-        if((k=="هزینه" || k=="انتقال" || k=="قرض پرداختی") && source.text.isBlank()) { source.error="حساب مبدأ را مشخص کنید"; return }
+        if((k=="هزینه" || k=="انتقال" || k=="قرض پرداختی" || k=="تسویه بدهی") && source.text.isBlank()) { source.error="حساب مبدأ را مشخص کنید"; return }
         if(k=="انتقال" && destination.text.isBlank()) { destination.error="حساب مقصد را مشخص کنید"; return }
-        if(k=="درآمد" && destination.text.isBlank()) { destination.error="حساب مقصد را مشخص کنید"; return }
+        if(k in listOf("درآمد","قرض دریافتی","دریافت طلب") && destination.text.isBlank()) { destination.error="حساب مقصد را مشخص کنید"; return }
         if(k in listOf("خرید نسیه","قرض پرداختی","قرض دریافتی","تسویه بدهی","دریافت طلب") && person.text.isBlank()) { person.error="نام شخص یا فروشگاه را مشخص کنید"; return }
         try { db.addEntry(k,n,source.text.toString().trim(),destination.text.toString().trim(),person.text.toString().trim(),note.text.toString().trim()) }
         catch(e:Exception) { Toast.makeText(this,e.message ?: "ثبت تراکنش انجام نشد.",Toast.LENGTH_LONG).show(); return }
