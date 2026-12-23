@@ -6,6 +6,7 @@ android {
     namespace = "ir.ajk.hesabyar"
     compileSdk = 35
     defaultConfig {
+        ndk { abiFilters += listOf("arm64-v8a") }
         applicationId = "ir.ajk.hesabyar"
         minSdk = 23
         targetSdk = 35
