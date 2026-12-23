@@ -687,5 +687,4 @@ class MainActivity : Activity(), RecognitionListener {
         debtValue.text="${f.format(debt)} تومان"
         creditValue.text="${f.format(credit)} تومان"
         recent.text=db.recent().joinToString("\n").ifBlank { "هنوز تراکنشی ثبت نشده است." }
-    }
-}}
+    }}
