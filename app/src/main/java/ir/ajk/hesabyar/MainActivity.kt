@@ -317,6 +317,10 @@ class MainActivity : Activity(), RecognitionListener {
         row2.addView(metricCard("بدهی من",debtValue),LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f).apply { marginEnd=dp(6) })
         row2.addView(metricCard("طلب من",creditValue),LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f).apply { marginStart=dp(6) })
         root.addView(row2)
+        root.addView(label("مدیریت اطلاعات پایه"))
+        root.addView(button("🏦  مدیریت بانک‌ها و حساب‌ها",::showAccounts))
+        root.addView(button("👥  مدیریت اشخاص و طرف‌حساب‌ها",::showPeople))
+        root.addView(button("🧾  مدیریت قبوض و پرداخت‌ها",::showBills))
         root.addView(label("دستیار صوتی فارسی"))
         speechMode=Spinner(this).apply {
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("آنلاین","آفلاین"))
@@ -368,6 +372,189 @@ class MainActivity : Activity(), RecognitionListener {
         offlineDownloadId=getSharedPreferences("speech",MODE_PRIVATE).getLong("download_id",-1L)
         if(offlineDownloadId!=-1L) mainHandler.post(downloadPoll)
     }
+    private fun formColumn():LinearLayout = LinearLayout(this).apply {
+        orientation=LinearLayout.VERTICAL
+        setPadding(dp(18),dp(8),dp(18),dp(8))
+        layoutDirection=View.LAYOUT_DIRECTION_RTL
+    }
+    private fun formScroll(content:LinearLayout):ScrollView = ScrollView(this).apply {
+        addView(content); isFillViewport=false
+    }
+    private fun inputLabel(box:LinearLayout,title:String,input:EditText) {
+        box.addView(label(title)); box.addView(input)
+    }
+    private fun showAccounts() {
+        val records=db.accountRecords()
+        val rows=records.map { r ->
+            val bank=r.bank.ifBlank { "حساب عمومی" }
+            "$bank  •  ${r.name}  •  ${NumberFormat.getNumberInstance(Locale("fa","IR")).format(r.balance)} تومان"
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("بانک‌ها و حساب‌ها")
+            .setItems(rows) { _,which -> showAccountActions(records[which]) }
+            .setPositiveButton("افزودن حساب") { _,_ -> showAccountForm(null) }
+            .setNegativeButton("بستن",null).show()
+    }
+    private fun showAccountActions(r:AccountRecord) {
+        AlertDialog.Builder(this).setTitle(r.name)
+            .setItems(arrayOf("ویرایش اطلاعات","حذف حساب")) { _,which ->
+                if(which==0) showAccountForm(r)
+                else AlertDialog.Builder(this).setMessage("حساب «${r.name}» حذف شود؟ حذف فقط در صورت نداشتن موجودی و سابقه تراکنش ممکن است.")
+                    .setPositiveButton("حذف") { _,_ ->
+                        try { db.deleteAccount(r.id); refresh(); showAccounts() }
+                        catch(e:Exception) { Toast.makeText(this,e.message,Toast.LENGTH_LONG).show() }
+                    }.setNegativeButton("انصراف",null).show()
+            }.setNegativeButton("بازگشت",null).show()
+    }
+    private fun showAccountForm(r:AccountRecord?) {
+        val box=formColumn()
+        val name=field("نام نمایشی حساب؛ مانند ملت اصلی")
+        val bank=field("نام بانک؛ برای حساب نقدی خالی بگذارید")
+        val acc=field("شماره حساب")
+        val card=field("شماره کارت")
+        val balance=field("موجودی افتتاحیه به تومان")
+        val notes=field("یادداشت")
+        name.setText(r?.name.orEmpty()); bank.setText(r?.bank.orEmpty()); acc.setText(r?.accountNo.orEmpty())
+        card.setText(r?.cardNo.orEmpty()); notes.setText(r?.notes.orEmpty())
+        if(r==null) { balance.inputType=android.text.InputType.TYPE_CLASS_NUMBER }
+        else { balance.setText(NumberFormat.getNumberInstance(Locale("en","US")).format(r.balance)); balance.isEnabled=false; balance.hint="موجودی از تراکنش‌ها محاسبه می‌شود" }
+        inputLabel(box,"نام حساب",name); inputLabel(box,"نام بانک",bank); inputLabel(box,"شماره حساب",acc)
+        inputLabel(box,"شماره کارت",card); inputLabel(box,if(r==null) "موجودی اولیه (تومان)" else "موجودی فعلی (غیرقابل ویرایش در این بخش)",balance)
+        inputLabel(box,"توضیحات",notes)
+        val dlg=AlertDialog.Builder(this).setTitle(if(r==null) "افزودن بانک یا حساب" else "ویرایش حساب")
+            .setView(formScroll(box)).setPositiveButton("ذخیره",null).setNegativeButton("انصراف",null).create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val opening=if(r==null) normalized(balance.text.toString()).toLongOrNull() ?: 0L else r.balance
+                try {
+                    require(opening>=0) { "موجودی اولیه نمی‌تواند منفی باشد." }
+                    db.saveAccount(r?.id ?: 0L,name.text.toString().trim(),bank.text.toString().trim(),acc.text.toString().trim(),card.text.toString().trim(),opening,notes.text.toString().trim())
+                    dlg.dismiss(); refresh(); Toast.makeText(this,"اطلاعات حساب ذخیره شد.",Toast.LENGTH_SHORT).show()
+                } catch(e:Exception) { Toast.makeText(this,e.message ?: "ذخیره حساب ناموفق بود.",Toast.LENGTH_LONG).show() }
+            }
+        }
+        dlg.show()
+    }
+    private fun showPeople() {
+        val records=db.personRecords()
+        val rows=records.map { r ->
+            val full=(r.name+" "+r.surname).trim()
+            val amount=NumberFormat.getNumberInstance(Locale("fa","IR")).format(kotlin.math.abs(r.balance))
+            val state=when { r.balance>0 -> "بدهکار به من"; r.balance<0 -> "من بدهکارم"; else -> "تسویه" }
+            "$full  •  $state: $amount تومان"
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("اشخاص و طرف‌حساب‌ها")
+            .setItems(rows) { _,which -> showPersonActions(records[which]) }
+            .setPositiveButton("افزودن شخص") { _,_ -> showPersonForm(null) }
+            .setNegativeButton("بستن",null).show()
+    }
+    private fun showPersonActions(r:PersonRecord) {
+        val full=(r.name+" "+r.surname).trim()
+        AlertDialog.Builder(this).setTitle(full)
+            .setItems(arrayOf("ویرایش اطلاعات","حذف شخص")) { _,which ->
+                if(which==0) showPersonForm(r)
+                else AlertDialog.Builder(this).setMessage("شخص «$full» حذف شود؟ سابقه و مانده مالی مانع حذف خواهند شد.")
+                    .setPositiveButton("حذف") { _,_ ->
+                        try { db.deletePerson(r.id); showPeople() }
+                        catch(e:Exception) { Toast.makeText(this,e.message,Toast.LENGTH_LONG).show() }
+                    }.setNegativeButton("انصراف",null).show()
+            }.setNegativeButton("بازگشت",null).show()
+    }
+    private fun showPersonForm(r:PersonRecord?) {
+        val box=formColumn()
+        val name=field("نام")
+        val surname=field("نام خانوادگی")
+        val phone=field("شماره تماس")
+        val card=field("شماره کارت")
+        val address=field("نشانی")
+        val notes=field("یادداشت")
+        name.setText(r?.name.orEmpty()); surname.setText(r?.surname.orEmpty()); phone.setText(r?.phone.orEmpty())
+        card.setText(r?.cardNo.orEmpty()); address.setText(r?.address.orEmpty()); notes.setText(r?.notes.orEmpty())
+        inputLabel(box,"نام",name); inputLabel(box,"نام خانوادگی",surname); inputLabel(box,"شماره تماس",phone)
+        inputLabel(box,"شماره کارت",card); inputLabel(box,"نشانی",address); inputLabel(box,"توضیحات",notes)
+        val dlg=AlertDialog.Builder(this).setTitle(if(r==null) "افزودن شخص" else "ویرایش شخص")
+            .setView(formScroll(box)).setPositiveButton("ذخیره",null).setNegativeButton("انصراف",null).create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                try {
+                    db.savePerson(r?.id ?: 0L,name.text.toString().trim(),surname.text.toString().trim(),phone.text.toString().trim(),card.text.toString().trim(),address.text.toString().trim(),notes.text.toString().trim())
+                    dlg.dismiss(); Toast.makeText(this,"اطلاعات شخص ذخیره شد.",Toast.LENGTH_SHORT).show()
+                } catch(e:Exception) { Toast.makeText(this,e.message ?: "ذخیره شخص ناموفق بود.",Toast.LENGTH_LONG).show() }
+            }
+        }
+        dlg.show()
+    }
+    private fun showBills() {
+        val records=db.billRecords()
+        val rows=records.map { r ->
+            val status=if(r.paid) "پرداخت‌شده" else "پرداخت‌نشده"
+            "$status  •  ${r.type} - ${r.provider}  •  ${NumberFormat.getNumberInstance(Locale("fa","IR")).format(r.amount)} تومان"
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("قبوض آب، برق، گاز، تلفن و سایر")
+            .setItems(rows) { _,which -> showBillActions(records[which]) }
+            .setPositiveButton("ثبت قبض") { _,_ -> showBillForm(null) }
+            .setNegativeButton("بستن",null).show()
+    }
+    private fun showBillActions(r:BillRecord) {
+        val choices=if(r.paid) arrayOf("مشاهده جزئیات") else arrayOf("ویرایش قبض","پرداخت از حساب","حذف قبض")
+        AlertDialog.Builder(this).setTitle("${r.type} - ${r.provider}")
+            .setItems(choices) { _,which ->
+                if(r.paid) {
+                    AlertDialog.Builder(this).setMessage("وضعیت: پرداخت‌شده\nشناسه قبض: ${r.billId}\nشناسه پرداخت: ${r.paymentId}\nمبلغ: ${r.amount} تومان\nسررسید: ${r.dueDate}")
+                        .setPositiveButton("بستن",null).show()
+                } else when(which) {
+                    0 -> showBillForm(r)
+                    1 -> showPayBill(r)
+                    2 -> AlertDialog.Builder(this).setMessage("این قبض حذف شود؟")
+                        .setPositiveButton("حذف") { _,_ ->
+                            try { db.deleteBill(r.id); showBills() }
+                            catch(e:Exception) { Toast.makeText(this,e.message,Toast.LENGTH_LONG).show() }
+                        }.setNegativeButton("انصراف",null).show()
+                }
+            }.setNegativeButton("بازگشت",null).show()
+    }
+    private fun showBillForm(r:BillRecord?) {
+        val box=formColumn()
+        val types=listOf("آب","برق","گاز","تلفن ثابت","تلفن همراه","اینترنت","شارژ ساختمان","عوارض","سایر")
+        val type=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,types) }
+        val provider=field("نام شرکت یا ارائه‌دهنده خدمت")
+        val billId=field("شناسه قبض")
+        val paymentId=field("شناسه پرداخت")
+        val amountField=field("مبلغ قبض به تومان").apply { inputType=android.text.InputType.TYPE_CLASS_NUMBER }
+        val due=field("تاریخ سررسید؛ نمونه ۱۴۰۵/۰۲/۱۵")
+        val notes=field("توضیحات")
+        if(r!=null) {
+            type.setSelection(types.indexOf(r.type).coerceAtLeast(0)); provider.setText(r.provider)
+            billId.setText(r.billId); paymentId.setText(r.paymentId)
+            amountField.setText(r.amount.toString()); due.setText(r.dueDate); notes.setText(r.notes)
+        }
+        box.addView(label("نوع قبض")); box.addView(type)
+        inputLabel(box,"شرکت خدماتی",provider); inputLabel(box,"شناسه قبض",billId)
+        inputLabel(box,"شناسه پرداخت",paymentId); inputLabel(box,"مبلغ (تومان)",amountField)
+        inputLabel(box,"تاریخ سررسید",due); inputLabel(box,"توضیحات",notes)
+        val dlg=AlertDialog.Builder(this).setTitle(if(r==null) "ثبت قبض جدید" else "ویرایش قبض")
+            .setView(formScroll(box)).setPositiveButton("ذخیره",null).setNegativeButton("انصراف",null).create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value=normalized(amountField.text.toString()).toLongOrNull() ?: 0L
+                try {
+                    db.saveBill(r?.id ?: 0L,type.selectedItem.toString(),provider.text.toString().trim(),billId.text.toString().trim(),paymentId.text.toString().trim(),value,due.text.toString().trim(),notes.text.toString().trim())
+                    dlg.dismiss(); Toast.makeText(this,"قبض ذخیره شد.",Toast.LENGTH_SHORT).show()
+                } catch(e:Exception) { Toast.makeText(this,e.message ?: "ذخیره قبض ناموفق بود.",Toast.LENGTH_LONG).show() }
+            }
+        }
+        dlg.show()
+    }
+    private fun showPayBill(r:BillRecord) {
+        val accounts=db.accounts()
+        if(accounts.isEmpty()) { Toast.makeText(this,"ابتدا یک حساب بانکی ثبت کنید.",Toast.LENGTH_LONG).show(); return }
+        val spinner=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,accounts) }
+        AlertDialog.Builder(this).setTitle("پرداخت قبض از کدام حساب؟").setView(spinner)
+            .setPositiveButton("پرداخت و ثبت هزینه") { _,_ ->
+                try { db.payBill(r.id,spinner.selectedItem.toString()); refresh(); Toast.makeText(this,"قبض پرداخت شد و هزینه در دفتر ثبت شد.",Toast.LENGTH_LONG).show() }
+                catch(e:Exception) { Toast.makeText(this,e.message,Toast.LENGTH_LONG).show() }
+            }.setNegativeButton("انصراف",null).show()
+    }
+
     private fun listen() {
         if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.RECORD_AUDIO),speechRequest)
