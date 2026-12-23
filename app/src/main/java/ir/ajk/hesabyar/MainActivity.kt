@@ -31,7 +31,7 @@ import java.util.Locale
 private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE accounts(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, balance INTEGER NOT NULL DEFAULT 0)")
-        db.execSQL("CREATE TABLE people(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, phone TEXT DEFAULT '', balance INTEGER NOT NULL DEFAULT 0)
+        db.execSQL("CREATE TABLE people(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, phone TEXT DEFAULT '', balance INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE entries(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,amount INTEGER NOT NULL,source TEXT DEFAULT '',destination TEXT DEFAULT '',person TEXT DEFAULT '',note TEXT DEFAULT '',created_at INTEGER NOT NULL)")
         db.execSQL("INSERT INTO accounts(name,balance) VALUES('نقدی',0)")
     }
@@ -66,7 +66,14 @@ private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 2
                 "قرض دریافتی" -> change(destination.ifBlank { source },amount)
                 "افتتاح حساب" -> change(destination,amount)
                 "خرید نسیه" -> {
-                    if(person.isNotBlank()) db.execSQL("INSERT INTO people(name,balance) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET balance=balance+excluded.balance", arrayOf(person,amount))
+                    if(person.isNotBlank()) {
+                        val values=ContentValues().apply { put("balance",amount) }
+                        val updated=db.update("people",values,"name=?",arrayOf(person))
+                        if(updated==0) {
+                            val personValues=ContentValues().apply { put("name",person); put("balance",amount) }
+                            db.insertOrThrow("people",null,personValues)
+                        }
+                    }
                 }
             }
             db.setTransactionSuccessful()
