@@ -2,12 +2,16 @@ package ir.ajk.hesabyar
 
 import android.Manifest
 import android.app.Activity
+import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.Bundle
+import android.os.Environment
+import android.speech.RecognizerIntent
 import android.view.View
 import org.json.JSONObject
 import org.vosk.Model
@@ -18,6 +22,10 @@ import org.vosk.android.StorageService
 import android.widget.*
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.zip.ZipInputStream
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -72,9 +80,13 @@ class MainActivity : Activity(), RecognitionListener {
     private lateinit var person: EditText
     private lateinit var note: EditText
     private lateinit var command: EditText
+    private lateinit var speechMode: Spinner
     private lateinit var dashboard: TextView
     private lateinit var recent: TextView
     private val speechRequest=741
+    private val onlineSpeechRequest=742
+    private var offlineDownloadId:Long=-1L
+    private val modelUrl="https://alphacephei.com/vosk/models/vosk-model-small-fa-0.42.zip"
     private var offlineModel: Model? = null
     private var speechService: SpeechService? = null
     private var modelLoading = false
@@ -88,6 +100,10 @@ class MainActivity : Activity(), RecognitionListener {
         val scroll=ScrollView(this); scroll.addView(root)
         root.addView(TextView(this).apply { text="حساب‌یار AJK"; textSize=27f; setTextColor(0xFF006B45.toInt()); setPadding(0,4,0,8) })
         dashboard=label(""); root.addView(dashboard)
+        root.addView(label("حالت دستیار صوتی"))
+        speechMode=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("آنلاین","آفلاین")) }; root.addView(speechMode)
+        root.addView(button("دریافت / آماده‌سازی بسته صوتی آفلاین (حدود ۵۳ مگابایت)",::downloadOrPrepareModel))
+        root.addView(label("حالت آنلاین به سرویس گفتار گوشی و اینترنت وابسته است؛ حالت آفلاین پس از دریافت یک‌باره بسته، بدون اینترنت کار می‌کند."))
         root.addView(label("فرمان صوتی یا نوشتاری"))
         command=field("مثلاً: بیست هزار تومان از نورا برداشت کن و به عباس بده"); root.addView(command)
         root.addView(button("🎙 دریافت فرمان صوتی",::listen))
@@ -111,46 +127,166 @@ class MainActivity : Activity(), RecognitionListener {
             ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.RECORD_AUDIO),speechRequest)
             return
         }
+        startSelectedSpeechMode()
+    }
+    private fun startSelectedSpeechMode() {
+        if(speechMode.selectedItemPosition==0) startOnlineListening() else startOfflineListening()
+    }
+    private fun startOnlineListening() {
+        if(!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) {
+            Toast.makeText(this,"سرویس تشخیص گفتار آنلاین روی گوشی در دسترس نیست.",Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            val intent=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE,"fa-IR")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,"fa-IR")
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,false)
+                putExtra(RecognizerIntent.EXTRA_PROMPT,"فرمان فارسی خود را بیان کنید")
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3)
+            }
+            startActivityForResult(intent,onlineSpeechRequest)
+        } catch(e:Exception) {
+            Toast.makeText(this,"سرویس آنلاین گفتار قابل اجرا نیست: ${e.message}",Toast.LENGTH_LONG).show()
+        }
+    }
+    private fun modelDirectory():File = File(filesDir,"vosk-model-small-fa-0.42")
+    private fun downloadFile():File = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),"vosk-model-small-fa-0.42.zip")
+    private fun downloadOrPrepareModel() {
+        if(modelDirectory().isDirectory && File(modelDirectory(),"am").isDirectory) {
+            Toast.makeText(this,"بسته آفلاین فارسی از قبل آماده است.",Toast.LENGTH_LONG).show()
+            return
+        }
+        val prefs=getSharedPreferences("speech",MODE_PRIVATE)
+        offlineDownloadId=prefs.getLong("download_id",-1L)
+        if(offlineDownloadId!=-1L && checkDownloadStatus()) return
+        try {
+            val request=DownloadManager.Request(Uri.parse(modelUrl)).apply {
+                setTitle("بسته گفتار فارسی حساب‌یار")
+                setDescription("دریافت یک‌باره مدل آفلاین فارسی؛ حدود ۵۳ مگابایت")
+                setMimeType("application/zip")
+                setAllowedOverMetered(true)
+                setAllowedOverRoaming(false)
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalFilesDir(this@MainActivity,Environment.DIRECTORY_DOWNLOADS,"vosk-model-small-fa-0.42.zip")
+            }
+            val manager=getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            offlineDownloadId=manager.enqueue(request)
+            prefs.edit().putLong("download_id",offlineDownloadId).apply()
+            Toast.makeText(this,"دانلود بسته آغاز شد. می‌توانید برنامه را ببندید؛ بعداً دوباره همین دکمه را بزنید.",Toast.LENGTH_LONG).show()
+        } catch(e:Exception) {
+            Toast.makeText(this,"شروع دانلود ممکن نشد: ${e.message}",Toast.LENGTH_LONG).show()
+        }
+    }
+    private fun checkDownloadStatus():Boolean {
+        if(offlineDownloadId==-1L) return false
+        val manager=getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+        val query=DownloadManager.Query().setFilterById(offlineDownloadId)
+        manager.query(query).use { cursor ->
+            if(!cursor.moveToFirst()) return false
+            val status=cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+            when(status) {
+                DownloadManager.STATUS_PENDING,DownloadManager.STATUS_RUNNING,DownloadManager.STATUS_PAUSED -> {
+                    val sofar=cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                    val total=cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                    val pct=if(total>0) (sofar*100/total).toInt() else 0
+                    Toast.makeText(this,"دانلود بسته صوتی در حال انجام است: $pct٪",Toast.LENGTH_LONG).show()
+                    return true
+                }
+                DownloadManager.STATUS_SUCCESSFUL -> {
+                    val file=downloadFile()
+                    if(file.exists() && file.length()>0) extractOfflineModel(file)
+                    else Toast.makeText(this,"فایل دانلودشده پیدا نشد؛ دوباره دانلود کنید.",Toast.LENGTH_LONG).show()
+                    return true
+                }
+                DownloadManager.STATUS_FAILED -> {
+                    val reason=cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                    Toast.makeText(this,"دانلود ناموفق بود (کد $reason). اتصال را بررسی و دوباره تلاش کنید.",Toast.LENGTH_LONG).show()
+                    getSharedPreferences("speech",MODE_PRIVATE).edit().remove("download_id").apply()
+                    offlineDownloadId=-1L
+                    return false
+                }
+            }
+        }
+        return false
+    }
+    private fun extractOfflineModel(zipFile:File) {
+        Toast.makeText(this,"دانلود کامل شد؛ در حال آماده‌سازی بسته صوتی…",Toast.LENGTH_LONG).show()
+        Thread {
+            try {
+                val temp=File(filesDir,"model-extract-temp")
+                temp.deleteRecursively()
+                temp.mkdirs()
+                ZipInputStream(FileInputStream(zipFile)).use { zis ->
+                    var entry=zis.nextEntry
+                    val base=temp.canonicalPath+File.separator
+                    while(entry!=null) {
+                        val out=File(temp,entry.name)
+                        val canonical=out.canonicalPath
+                        if(!canonical.startsWith(base)) throw SecurityException("Invalid archive path")
+                        if(entry.isDirectory) out.mkdirs() else {
+                            out.parentFile?.mkdirs()
+                            FileOutputStream(out).use { fos ->
+                                val buffer=ByteArray(8192)
+                                while(true) { val n=zis.read(buffer); if(n<=0) break; fos.write(buffer,0,n) }
+                            }
+                        }
+                        zis.closeEntry()
+                        entry=zis.nextEntry
+                    }
+                }
+                val candidate=File(temp,"vosk-model-small-fa-0.42")
+                val found=if(File(candidate,"am").isDirectory && File(candidate,"conf").isDirectory) candidate
+                    else temp.listFiles()?.firstOrNull { File(it,"am").isDirectory && File(it,"conf").isDirectory }
+                if(found==null) throw IllegalStateException("ساختار مدل معتبر نیست")
+                val target=modelDirectory()
+                target.deleteRecursively()
+                if(!found.renameTo(target)) {
+                    found.copyRecursively(target,overwrite=true)
+                }
+                temp.deleteRecursively()
+                zipFile.delete()
+                runOnUiThread {
+                    Toast.makeText(this,"بسته صوتی آفلاین آماده استفاده است.",Toast.LENGTH_LONG).show()
+                    loadOfflineModel()
+                }
+            } catch(e:Exception) {
+                runOnUiThread { Toast.makeText(this,"آماده‌سازی مدل ناموفق بود: ${e.message}",Toast.LENGTH_LONG).show() }
+            }
+        }.start()
+    }
+    private fun loadOfflineModel():Boolean {
+        if(offlineModel!=null) return true
+        val dir=modelDirectory()
+        if(!File(dir,"am").isDirectory || !File(dir,"conf").isDirectory) return false
+        return try {
+            offlineModel=Model(dir.absolutePath)
+            true
+        } catch(e:Exception) {
+            Toast.makeText(this,"بارگذاری مدل آفلاین ناموفق بود: ${e.message}",Toast.LENGTH_LONG).show()
+            false
+        }
+    }
+    private fun startOfflineListening() {
         if(speechService!=null) {
             speechService?.stop()
             speechService?.shutdown()
             speechService=null
-            Toast.makeText(this,"شنیدن فرمان متوقف شد.",Toast.LENGTH_SHORT).show()
             return
         }
-        if(modelLoading) {
-            Toast.makeText(this,"مدل گفتار فارسی در حال آماده‌سازی است؛ کمی صبر کنید.",Toast.LENGTH_SHORT).show()
+        if(!loadOfflineModel()) {
+            Toast.makeText(this,"ابتدا بسته صوتی آفلاین را با دکمه دریافت کنید؛ دریافت آن یک‌بار و حدود ۵۳ مگابایت است.",Toast.LENGTH_LONG).show()
             return
         }
-        if(offlineModel==null) {
-            prepareOfflineModel()
-            return
-        }
-        startOfflineListening()
-    }
-    private fun prepareOfflineModel() {
-        modelLoading=true
-        Toast.makeText(this,"در حال بارگذاری مدل فارسی آفلاین…",Toast.LENGTH_LONG).show()
-        StorageService.unpack(this,"model-fa","model-fa",
-            { loaded ->
-                offlineModel=loaded
-                modelLoading=false
-                startOfflineListening()
-            },
-            { exception ->
-                modelLoading=false
-                Toast.makeText(this,"بارگذاری مدل آفلاین ناموفق بود: ${exception.message}",Toast.LENGTH_LONG).show()
-            })
-    }
-    private fun startOfflineListening() {
         try {
             val recognizer=Recognizer(offlineModel,16000.0f)
             speechService=SpeechService(recognizer,16000.0f)
             speechService?.startListening(this)
-            Toast.makeText(this,"حساب‌یار آماده شنیدن فرمان فارسی به‌صورت آفلاین است.",Toast.LENGTH_LONG).show()
+            Toast.makeText(this,"حالت آفلاین آماده شنیدن فرمان فارسی است.",Toast.LENGTH_LONG).show()
         } catch(e:Exception) {
             speechService=null
-            Toast.makeText(this,"خطا در راه‌اندازی تشخیص گفتار: ${e.message}",Toast.LENGTH_LONG).show()
+            Toast.makeText(this,"خطا در راه‌اندازی تشخیص گفتار آفلاین: ${e.message}",Toast.LENGTH_LONG).show()
         }
     }
     private fun speechText(hypothesis:String):String {
@@ -184,10 +320,22 @@ class MainActivity : Activity(), RecognitionListener {
             Toast.makeText(this,"صدایی دریافت نشد؛ دوباره تلاش کنید.",Toast.LENGTH_SHORT).show()
         }
     }
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==onlineSpeechRequest) {
+            if(resultCode==Activity.RESULT_OK) {
+                val spoken=data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+                if(spoken.isNotBlank()) {
+                    command.setText(spoken)
+                    parseCommand()
+                } else Toast.makeText(this,"گفتاری دریافت نشد؛ دوباره تلاش کنید.",Toast.LENGTH_SHORT).show()
+            } else Toast.makeText(this,"تشخیص آنلاین لغو شد یا سرویس پاسخ نداد.",Toast.LENGTH_SHORT).show()
+        }
+    }
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray) {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
         if(requestCode==speechRequest) {
-            if(grantResults.isNotEmpty() && grantResults[0]==PackageManager.PERMISSION_GRANTED) listen()
+            if(grantResults.isNotEmpty() && grantResults[0]==PackageManager.PERMISSION_GRANTED) startSelectedSpeechMode()
             else Toast.makeText(this,"برای فرمان صوتی، اجازه استفاده از میکروفون لازم است.",Toast.LENGTH_LONG).show()
         }
     }
