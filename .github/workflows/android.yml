@@ -1,6 +1,8 @@
 name: Build Hesabyar AJK APK
 on:
   push:
+    branches: [ "**" ]
+  pull_request:
     branches: [ main ]
   workflow_dispatch:
 permissions:
@@ -41,9 +43,14 @@ jobs:
           test -n "$RELEASE_KEY_ALIAS"
           test -n "$RELEASE_STORE_PASSWORD"
           test -n "$RELEASE_KEY_PASSWORD"
-          gradle --no-daemon clean assembleRelease
+          gradle --no-daemon clean test assembleRelease
       - name: Verify signed APK exists
         run: test -s app/build/outputs/apk/release/app-release.apk
+      - name: Verify APK signature
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          apksigner verify --verbose --print-certs "$APK"
+          sha256sum "$APK"
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
