@@ -9,7 +9,12 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.Bundle
 import android.view.View
-import android.speech.RecognizerIntent
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.RecognitionListener
+import org.vosk.android.SpeechService
+import org.vosk.android.StorageService
 import android.widget.*
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -58,7 +63,7 @@ private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 1
     }
 }
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), RecognitionListener {
     private lateinit var db: LedgerDb
     private lateinit var kind: Spinner
     private lateinit var amount: EditText
@@ -70,6 +75,9 @@ class MainActivity : Activity() {
     private lateinit var dashboard: TextView
     private lateinit var recent: TextView
     private val speechRequest=741
+    private var offlineModel: Model? = null
+    private var speechService: SpeechService? = null
+    private var modelLoading = false
     private fun field(hint:String): EditText = EditText(this).apply { this.hint=hint; textSize=16f; setSingleLine(true) }
     private fun label(s:String)=TextView(this).apply { text=s; textSize=15f; setPadding(0,12,0,2) }
     private fun button(s:String, action:()->Unit)=Button(this).apply { text=s; setOnClickListener { action() } }
@@ -100,24 +108,94 @@ class MainActivity : Activity() {
     }
     private fun listen() {
         if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.RECORD_AUDIO),speechRequest); return
+            ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.RECORD_AUDIO),speechRequest)
+            return
         }
-        val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE,"fa-IR")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,"fa-IR")
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
-            putExtra(RecognizerIntent.EXTRA_PROMPT,"فرمان حسابداری را بیان کنید")
+        if(speechService!=null) {
+            speechService?.stop()
+            speechService?.shutdown()
+            speechService=null
+            Toast.makeText(this,"شنیدن فرمان متوقف شد.",Toast.LENGTH_SHORT).show()
+            return
         }
-        try { startActivityForResult(i,speechRequest) } catch(_:Exception) { Toast.makeText(this,"سرویس تشخیص گفتار فارسی روی گوشی در دسترس نیست؛ فرمان را تایپ کنید.",Toast.LENGTH_LONG).show() }
+        if(modelLoading) {
+            Toast.makeText(this,"مدل گفتار فارسی در حال آماده‌سازی است؛ کمی صبر کنید.",Toast.LENGTH_SHORT).show()
+            return
+        }
+        if(offlineModel==null) {
+            prepareOfflineModel()
+            return
+        }
+        startOfflineListening()
     }
-    @Deprecated("Deprecated by Android but retained for API 23 compatibility")
-    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
-        super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode==speechRequest && resultCode==RESULT_OK) {
-            val spoken=data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
-            if(spoken.isNotBlank()) { command.setText(spoken); parseCommand() }
+    private fun prepareOfflineModel() {
+        modelLoading=true
+        Toast.makeText(this,"در حال بارگذاری مدل فارسی آفلاین…",Toast.LENGTH_LONG).show()
+        StorageService.unpack(this,"model-fa","model-fa",
+            { loaded ->
+                offlineModel=loaded
+                modelLoading=false
+                startOfflineListening()
+            },
+            { exception ->
+                modelLoading=false
+                Toast.makeText(this,"بارگذاری مدل آفلاین ناموفق بود: ${exception.message}",Toast.LENGTH_LONG).show()
+            })
+    }
+    private fun startOfflineListening() {
+        try {
+            val recognizer=Recognizer(offlineModel,16000.0f)
+            speechService=SpeechService(recognizer,16000.0f)
+            speechService?.startListening(this)
+            Toast.makeText(this,"حساب‌یار آماده شنیدن فرمان فارسی به‌صورت آفلاین است.",Toast.LENGTH_LONG).show()
+        } catch(e:Exception) {
+            speechService=null
+            Toast.makeText(this,"خطا در راه‌اندازی تشخیص گفتار: ${e.message}",Toast.LENGTH_LONG).show()
         }
+    }
+    private fun speechText(hypothesis:String):String {
+        return try { JSONObject(hypothesis).optString("text","").trim() } catch(_:Exception) { hypothesis.trim() }
+    }
+    override fun onResult(hypothesis:String) { acceptSpeech(hypothesis) }
+    override fun onFinalResult(hypothesis:String) { acceptSpeech(hypothesis) }
+    override fun onPartialResult(hypothesis:String) { }
+    private fun acceptSpeech(hypothesis:String) {
+        val spoken=speechText(hypothesis)
+        if(spoken.isNotBlank()) runOnUiThread {
+            command.setText(spoken)
+            parseCommand()
+            speechService?.stop()
+            speechService?.shutdown()
+            speechService=null
+        }
+    }
+    override fun onError(e:Exception) {
+        runOnUiThread {
+            speechService?.shutdown()
+            speechService=null
+            Toast.makeText(this,"خطای تشخیص گفتار آفلاین: ${e.message}",Toast.LENGTH_LONG).show()
+        }
+    }
+    override fun onTimeout() {
+        runOnUiThread {
+            speechService?.stop()
+            speechService?.shutdown()
+            speechService=null
+            Toast.makeText(this,"صدایی دریافت نشد؛ دوباره تلاش کنید.",Toast.LENGTH_SHORT).show()
+        }
+    }
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray) {
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode==speechRequest) {
+            if(grantResults.isNotEmpty() && grantResults[0]==PackageManager.PERMISSION_GRANTED) listen()
+            else Toast.makeText(this,"برای فرمان صوتی، اجازه استفاده از میکروفون لازم است.",Toast.LENGTH_LONG).show()
+        }
+    }
+    override fun onDestroy() {
+        speechService?.stop()
+        speechService?.shutdown()
+        offlineModel?.close()
+        super.onDestroy()
     }
     private fun normalized(s:String):String {
         val map=mapOf('۰' to '0','۱' to '1','۲' to '2','۳' to '3','۴' to '4','۵' to '5','۶' to '6','۷' to '7','۸' to '8','۹' to '9','٠' to '0','١' to '1','٢' to '2','٣' to '3','٤' to '4','٥' to '5','٦' to '6','٧' to '7','٨' to '8','٩' to '9')
