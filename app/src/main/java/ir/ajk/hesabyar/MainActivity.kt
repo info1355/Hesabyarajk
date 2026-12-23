@@ -31,7 +31,7 @@ import java.util.Locale
 private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE accounts(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, balance INTEGER NOT NULL DEFAULT 0)")
-        db.execSQL("CREATE TABLE people(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, phone TEXT DEFAULT "", balance INTEGER NOT NULL DEFAULT 0)
+        db.execSQL("CREATE TABLE people(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, phone TEXT DEFAULT '', balance INTEGER NOT NULL DEFAULT 0)
         db.execSQL("CREATE TABLE entries(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,amount INTEGER NOT NULL,source TEXT DEFAULT '',destination TEXT DEFAULT '',person TEXT DEFAULT '',note TEXT DEFAULT '',created_at INTEGER NOT NULL)")
         db.execSQL("INSERT INTO accounts(name,balance) VALUES('نقدی',0)")
     }
@@ -480,11 +480,18 @@ class MainActivity : Activity(), RecognitionListener {
         val n=normalized(amount.text.toString()).toLongOrNull()
         if(n==null || n<=0) { amount.error="مبلغ معتبر به تومان وارد کنید"; return }
         val k=kind.selectedItem.toString()
+        if(k=="افتتاح حساب") {
+            val newName=destination.text.toString().trim()
+            if(newName.isBlank()) { destination.error="نام بانک یا حساب را وارد کنید"; return }
+            if(db.hasAccount(newName)) { destination.error="این حساب از قبل ثبت شده است"; return }
+        }
         if((k=="هزینه" || k=="انتقال" || k=="قرض پرداختی") && source.text.isBlank()) { source.error="حساب مبدأ را مشخص کنید"; return }
         if(k=="انتقال" && destination.text.isBlank()) { destination.error="حساب مقصد را مشخص کنید"; return }
+        if(k=="درآمد" && destination.text.isBlank()) { destination.error="حساب مقصد را مشخص کنید"; return }
+        if(k=="خرید نسیه" && person.text.isBlank()) { person.error="نام فروشنده / طلبکار را مشخص کنید"; return }
         db.addEntry(k,n,source.text.toString().trim(),destination.text.toString().trim(),person.text.toString().trim(),note.text.toString().trim())
         Toast.makeText(this,"تراکنش ثبت شد.",Toast.LENGTH_SHORT).show()
-        command.text.clear(); amount.text.clear(); person.text.clear(); note.text.clear(); refresh()
+        command.text.clear(); amount.text.clear(); source.text.clear(); destination.text.clear(); person.text.clear(); note.text.clear(); refresh()
     }
     private fun refresh() {
         val f=NumberFormat.getNumberInstance(Locale("fa","IR"))
