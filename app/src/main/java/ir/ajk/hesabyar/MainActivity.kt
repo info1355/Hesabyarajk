@@ -37,9 +37,10 @@ private data class BillRecord(val id:Long,val type:String,val provider:String,va
 
 private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE accounts(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, balance INTEGER NOT NULL DEFAULT 0)")
-        db.execSQL("CREATE TABLE people(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, phone TEXT DEFAULT '', balance INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE TABLE accounts(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, balance INTEGER NOT NULL DEFAULT 0,bank_name TEXT NOT NULL DEFAULT '',account_number TEXT NOT NULL DEFAULT '',card_number TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '')")
+        db.execSQL("CREATE TABLE people(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, phone TEXT DEFAULT '', balance INTEGER NOT NULL DEFAULT 0,surname TEXT NOT NULL DEFAULT '',card_number TEXT NOT NULL DEFAULT '',address TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '')")
         db.execSQL("CREATE TABLE entries(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,amount INTEGER NOT NULL,source TEXT DEFAULT '',destination TEXT DEFAULT '',person TEXT DEFAULT '',note TEXT DEFAULT '',created_at INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE bills(id INTEGER PRIMARY KEY AUTOINCREMENT,type TEXT NOT NULL,provider TEXT NOT NULL,bill_id TEXT DEFAULT '',payment_id TEXT DEFAULT '',amount INTEGER NOT NULL DEFAULT 0,due_date TEXT DEFAULT '',paid INTEGER NOT NULL DEFAULT 0,notes TEXT DEFAULT '')")
         db.execSQL("INSERT INTO accounts(name,balance) VALUES('نقدی',0)")
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
