@@ -77,6 +77,8 @@ private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 3
     fun saveAccount(id:Long,name:String,bank:String,accountNo:String,cardNo:String,openingBalance:Long,notes:String) {
         require(name.isNotBlank()) { "نام حساب الزامی است." }
         val d=writableDatabase
+        val duplicate=d.rawQuery("SELECT 1 FROM accounts WHERE name=? AND id<>?",arrayOf(name,id.toString())).use { it.moveToFirst() }
+        require(!duplicate) { "نام این حساب قبلاً ثبت شده است." }
         if(id==0L) {
             val v=ContentValues().apply { put("name",name);put("bank_name",bank);put("account_number",accountNo);put("card_number",cardNo);put("balance",openingBalance);put("notes",notes) }
             d.insertOrThrow("accounts",null,v)
@@ -142,7 +144,7 @@ private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 3
     }
     fun saveBill(id:Long,type:String,provider:String,billId:String,paymentId:String,amount:Long,dueDate:String,notes:String) {
         require(type.isNotBlank() && provider.isNotBlank()) { "نوع قبض و نام شرکت خدماتی الزامی است." }
-        require(amount>=0) { "مبلغ قبض نامعتبر است." }
+        require(amount>0) { "مبلغ قبض باید بیشتر از صفر باشد." }
         val v=ContentValues().apply { put("type",type);put("provider",provider);put("bill_id",billId);put("payment_id",paymentId);put("amount",amount);put("due_date",dueDate);put("notes",notes) }
         if(id==0L) writableDatabase.insertOrThrow("bills",null,v)
         else {
@@ -195,8 +197,12 @@ private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 3
             }
             fun changePerson(name:String, delta:Long) {
                 require(name.isNotBlank()) { "طرف حساب را مشخص کنید." }
-                db.execSQL("INSERT OR IGNORE INTO people(name,balance) VALUES(?,0)", arrayOf(name))
-                db.execSQL("UPDATE people SET balance=balance+? WHERE name=?", arrayOf(delta,name))
+                val personId=db.rawQuery("SELECT id FROM people WHERE TRIM(name || ' ' || surname)=? OR name=? ORDER BY CASE WHEN TRIM(name || ' ' || surname)=? THEN 0 ELSE 1 END LIMIT 1",arrayOf(name,name,name)).use { if(it.moveToFirst()) it.getLong(0) else -1L }
+                if(personId>=0) db.execSQL("UPDATE people SET balance=balance+? WHERE id=?",arrayOf(delta,personId))
+                else {
+                    val v=ContentValues().apply { put("name",name);put("balance",delta) }
+                    db.insertOrThrow("people",null,v)
+                }
             }
             when(kind) {
                 "درآمد" -> change(destination.ifBlank { source }, amount)
