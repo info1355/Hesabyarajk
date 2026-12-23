@@ -2,6 +2,7 @@ package ir.ajk.hesabyar
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Intent
@@ -30,7 +31,11 @@ import java.util.zip.ZipInputStream
 import java.text.NumberFormat
 import java.util.Locale
 
-private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 2) {
+private data class AccountRecord(val id:Long,val name:String,val bank:String,val accountNo:String,val cardNo:String,val balance:Long,val notes:String)
+private data class PersonRecord(val id:Long,val name:String,val surname:String,val phone:String,val cardNo:String,val address:String,val balance:Long,val notes:String)
+private data class BillRecord(val id:Long,val type:String,val provider:String,val billId:String,val paymentId:String,val amount:Long,val dueDate:String,val paid:Boolean,val notes:String)
+
+private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE accounts(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, balance INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE people(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL, phone TEXT DEFAULT '', balance INTEGER NOT NULL DEFAULT 0)")
@@ -41,6 +46,19 @@ private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 2
         if(oldVersion < 2) {
             try { db.execSQL("ALTER TABLE people ADD COLUMN balance INTEGER NOT NULL DEFAULT 0") } catch(_:Exception) {}
         }
+        if(oldVersion < 3) {
+            listOf(
+                "ALTER TABLE accounts ADD COLUMN bank_name TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE accounts ADD COLUMN account_number TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE accounts ADD COLUMN card_number TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE accounts ADD COLUMN notes TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE people ADD COLUMN surname TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE people ADD COLUMN card_number TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE people ADD COLUMN address TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE people ADD COLUMN notes TEXT NOT NULL DEFAULT ''",
+                "CREATE TABLE IF NOT EXISTS bills(id INTEGER PRIMARY KEY AUTOINCREMENT,type TEXT NOT NULL,provider TEXT NOT NULL,bill_id TEXT DEFAULT '',payment_id TEXT DEFAULT '',amount INTEGER NOT NULL DEFAULT 0,due_date TEXT DEFAULT '',paid INTEGER NOT NULL DEFAULT 0,notes TEXT DEFAULT '')"
+            ).forEach { try { db.execSQL(it) } catch(_:Exception) {} }
+        }
     }
     fun hasAccount(name:String):Boolean {
         readableDatabase.rawQuery("SELECT 1 FROM accounts WHERE name=?", arrayOf(name)).use { return it.moveToFirst() }
@@ -49,6 +67,114 @@ private class LedgerDb(a: Activity) : SQLiteOpenHelper(a, "hesabyar.db", null, 2
         val out= mutableListOf<String>(); readableDatabase.rawQuery("SELECT name FROM accounts ORDER BY id",null).use { c -> while(c.moveToNext()) out.add(c.getString(0)) }; return out
     }
     fun balance(): Long { readableDatabase.rawQuery("SELECT COALESCE(SUM(balance),0) FROM accounts",null).use { c -> if(c.moveToFirst()) return c.getLong(0) }; return 0 }
+    fun accountRecords():List<AccountRecord> {
+        val out=mutableListOf<AccountRecord>()
+        readableDatabase.rawQuery("SELECT id,name,bank_name,account_number,card_number,balance,notes FROM accounts ORDER BY id",null).use { c ->
+            while(c.moveToNext()) out.add(AccountRecord(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getString(4),c.getLong(5),c.getString(6)))
+        }; return out
+    }
+    fun saveAccount(id:Long,name:String,bank:String,accountNo:String,cardNo:String,openingBalance:Long,notes:String) {
+        require(name.isNotBlank()) { "نام حساب الزامی است." }
+        val d=writableDatabase
+        if(id==0L) {
+            val v=ContentValues().apply { put("name",name);put("bank_name",bank);put("account_number",accountNo);put("card_number",cardNo);put("balance",openingBalance);put("notes",notes) }
+            d.insertOrThrow("accounts",null,v)
+            if(openingBalance>0) {
+                val e=ContentValues().apply { put("kind","افتتاح حساب");put("amount",openingBalance);put("source","");put("destination",name);put("person","");put("note","موجودی افتتاحیه");put("created_at",System.currentTimeMillis()) }
+                d.insertOrThrow("entries",null,e)
+            }
+        } else {
+            val old=d.rawQuery("SELECT name FROM accounts WHERE id=?",arrayOf(id.toString())).use { if(it.moveToFirst()) it.getString(0) else null }
+                ?: throw IllegalStateException("حساب پیدا نشد.")
+            d.execSQL("UPDATE accounts SET name=?,bank_name=?,account_number=?,card_number=?,notes=? WHERE id=?",arrayOf(name,bank,accountNo,cardNo,notes,id))
+            if(old!=name) {
+                d.execSQL("UPDATE entries SET source=? WHERE source=?",arrayOf(name,old))
+                d.execSQL("UPDATE entries SET destination=? WHERE destination=?",arrayOf(name,old))
+            }
+        }
+    }
+    fun deleteAccount(id:Long) {
+        val d=writableDatabase
+        val row=d.rawQuery("SELECT name,balance FROM accounts WHERE id=?",arrayOf(id.toString())).use { if(it.moveToFirst()) it.getString(0) to it.getLong(1) else null }
+            ?: throw IllegalStateException("حساب پیدا نشد.")
+        require(row.second==0L) { "برای حذف، ابتدا موجودی حساب را به صفر برسانید." }
+        val used=d.rawQuery("SELECT 1 FROM entries WHERE source=? OR destination=? LIMIT 1",arrayOf(row.first,row.first)).use { it.moveToFirst() }
+        require(!used) { "این حساب سابقه تراکنش دارد؛ برای حفظ سوابق، حذف آن مجاز نیست." }
+        d.delete("accounts","id=?",arrayOf(id.toString()))
+    }
+    fun personRecords():List<PersonRecord> {
+        val out=mutableListOf<PersonRecord>()
+        readableDatabase.rawQuery("SELECT id,name,surname,phone,card_number,address,balance,notes FROM people ORDER BY name,surname",null).use { c ->
+            while(c.moveToNext()) out.add(PersonRecord(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getString(4),c.getString(5),c.getLong(6),c.getString(7)))
+        }; return out
+    }
+    fun savePerson(id:Long,name:String,surname:String,phone:String,cardNo:String,address:String,notes:String) {
+        require(name.isNotBlank()) { "نام شخص الزامی است." }
+        val d=writableDatabase
+        if(id==0L) {
+            val v=ContentValues().apply { put("name",name);put("surname",surname);put("phone",phone);put("card_number",cardNo);put("address",address);put("notes",notes) }
+            d.insertOrThrow("people",null,v)
+        } else {
+            val old=d.rawQuery("SELECT name,surname FROM people WHERE id=?",arrayOf(id.toString())).use { if(it.moveToFirst()) it.getString(0)+" "+it.getString(1) else null }
+                ?: throw IllegalStateException("شخص پیدا نشد.")
+            val full="$name $surname".trim()
+            val v=ContentValues().apply { put("name",name);put("surname",surname);put("phone",phone);put("card_number",cardNo);put("address",address);put("notes",notes) }
+            d.update("people",v,"id=?",arrayOf(id.toString()))
+            if(old.trim()!=full) d.execSQL("UPDATE entries SET person=? WHERE person=?",arrayOf(full,old.trim()))
+        }
+    }
+    fun deletePerson(id:Long) {
+        val d=writableDatabase
+        val row=d.rawQuery("SELECT name,surname,balance FROM people WHERE id=?",arrayOf(id.toString())).use { if(it.moveToFirst()) Triple(it.getString(0),it.getString(1),it.getLong(2)) else null }
+            ?: throw IllegalStateException("شخص پیدا نشد.")
+        require(row.third==0L) { "این شخص مانده بدهی یا طلب دارد؛ ابتدا آن را تسویه کنید." }
+        val full=(row.first+" "+row.second).trim()
+        val used=d.rawQuery("SELECT 1 FROM entries WHERE person=? LIMIT 1",arrayOf(full)).use { it.moveToFirst() }
+        require(!used) { "این شخص سابقه تراکنش دارد؛ برای حفظ سوابق، حذف او مجاز نیست." }
+        d.delete("people","id=?",arrayOf(id.toString()))
+    }
+    fun billRecords():List<BillRecord> {
+        val out=mutableListOf<BillRecord>()
+        readableDatabase.rawQuery("SELECT id,type,provider,bill_id,payment_id,amount,due_date,paid,notes FROM bills ORDER BY paid,due_date,id DESC",null).use { c ->
+            while(c.moveToNext()) out.add(BillRecord(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getString(4),c.getLong(5),c.getString(6),c.getInt(7)==1,c.getString(8)))
+        }; return out
+    }
+    fun saveBill(id:Long,type:String,provider:String,billId:String,paymentId:String,amount:Long,dueDate:String,notes:String) {
+        require(type.isNotBlank() && provider.isNotBlank()) { "نوع قبض و نام شرکت خدماتی الزامی است." }
+        require(amount>=0) { "مبلغ قبض نامعتبر است." }
+        val v=ContentValues().apply { put("type",type);put("provider",provider);put("bill_id",billId);put("payment_id",paymentId);put("amount",amount);put("due_date",dueDate);put("notes",notes) }
+        if(id==0L) writableDatabase.insertOrThrow("bills",null,v)
+        else {
+            val paid=writableDatabase.rawQuery("SELECT paid FROM bills WHERE id=?",arrayOf(id.toString())).use { it.moveToFirst() && it.getInt(0)==1 }
+            require(!paid) { "قبض پرداخت‌شده قابل ویرایش نیست." }
+            writableDatabase.update("bills",v,"id=?",arrayOf(id.toString()))
+        }
+    }
+    fun deleteBill(id:Long) {
+        val d=writableDatabase
+        val paid=d.rawQuery("SELECT paid FROM bills WHERE id=?",arrayOf(id.toString())).use { it.moveToFirst() && it.getInt(0)==1 }
+        require(!paid) { "قبض پرداخت‌شده برای حفظ سابقه حذف نمی‌شود." }
+        d.delete("bills","id=?",arrayOf(id.toString()))
+    }
+    fun payBill(id:Long,account:String) {
+        require(account.isNotBlank()) { "حساب پرداخت را انتخاب کنید." }
+        val d=writableDatabase
+        d.beginTransaction()
+        try {
+            val bill=d.rawQuery("SELECT type,provider,amount,paid FROM bills WHERE id=?",arrayOf(id.toString())).use {
+                if(it.moveToFirst()) arrayOf(it.getString(0),it.getString(1),it.getLong(2).toString(),it.getInt(3).toString()) else null
+            } ?: throw IllegalStateException("قبض پیدا نشد.")
+            require(bill[3]!="1") { "این قبض قبلاً پرداخت شده است." }
+            val amount=bill[2].toLong()
+            val balance=d.rawQuery("SELECT balance FROM accounts WHERE name=?",arrayOf(account)).use { if(it.moveToFirst()) it.getLong(0) else -1L }
+            require(balance>=amount) { "موجودی حساب برای پرداخت قبض کافی نیست." }
+            d.execSQL("UPDATE accounts SET balance=balance-? WHERE name=?",arrayOf(amount,account))
+            d.execSQL("UPDATE bills SET paid=1 WHERE id=?",arrayOf(id))
+            val e=ContentValues().apply { put("kind","هزینه");put("amount",amount);put("source",account);put("destination","");put("person",bill[1]);put("note","پرداخت قبض ${bill[0]}");put("created_at",System.currentTimeMillis()) }
+            d.insertOrThrow("entries",null,e)
+            d.setTransactionSuccessful()
+        } finally { d.endTransaction() }
+    }
     fun addEntry(kind:String, amount:Long, source:String, destination:String, person:String, note:String) {
         val db=writableDatabase
         db.beginTransaction()
