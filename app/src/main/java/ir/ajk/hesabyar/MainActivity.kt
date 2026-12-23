@@ -104,7 +104,10 @@ class MainActivity : Activity(), RecognitionListener {
     private lateinit var note: EditText
     private lateinit var command: EditText
     private lateinit var speechMode: Spinner
-    private lateinit var dashboard: TextView
+    private lateinit var netValue: TextView
+    private lateinit var bankValue: TextView
+    private lateinit var debtValue: TextView
+    private lateinit var creditValue: TextView
     private lateinit var recent: TextView
     private lateinit var speechStatus: TextView
     private lateinit var downloadStatus: TextView
@@ -118,44 +121,123 @@ class MainActivity : Activity(), RecognitionListener {
     private var offlineModel: Model? = null
     private var speechService: SpeechService? = null
     private var modelLoading = false
-    private fun field(hint:String): EditText = EditText(this).apply { this.hint=hint; textSize=16f; setSingleLine(true) }
-    private fun label(s:String)=TextView(this).apply { text=s; textSize=15f; setPadding(0,12,0,2) }
-    private fun button(s:String, action:()->Unit)=Button(this).apply { text=s; setOnClickListener { action() } }
+    private val jade=0xFF087653.toInt()
+    private val deepJade=0xFF07563F.toInt()
+    private val ink=0xFF20352C.toInt()
+    private val muted=0xFF718078.toInt()
+    private fun dp(v:Int)= (v*resources.displayMetrics.density+0.5f).toInt()
+    private fun rounded(color:Int, stroke:Int=0): android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(color); cornerRadius=dp(16).toFloat()
+            if(stroke!=0) setStroke(dp(1),stroke)
+        }
+    private fun field(hint:String): EditText = EditText(this).apply {
+        this.hint=hint; textSize=16f; setSingleLine(true); setTextColor(ink)
+        setHintTextColor(muted); setPadding(dp(14),dp(11),dp(14),dp(11))
+        background=rounded(0xFFFFFFFF.toInt(),0xFFDCE7E0.toInt())
+        layoutDirection=View.LAYOUT_DIRECTION_RTL
+    }
+    private fun label(s:String)=TextView(this).apply {
+        text=s; textSize=14f; setTextColor(muted); setPadding(0,dp(14),0,dp(5))
+        typeface=android.graphics.Typeface.DEFAULT_BOLD
+    }
+    private fun button(s:String, action:()->Unit)=Button(this).apply {
+        text=s; textSize=15f; isAllCaps=false; setTextColor(0xFFFFFFFF.toInt())
+        background=rounded(jade); setPadding(dp(12),dp(8),dp(12),dp(8))
+        elevation=dp(2).toFloat(); minHeight=dp(48)
+        setOnClickListener { action() }
+    }
+    private fun metricCard(title:String, value:TextView):LinearLayout =
+        LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL; setPadding(dp(14),dp(12),dp(14),dp(12))
+            background=rounded(0xFFFFFFFF.toInt(),0xFFE2EBE5.toInt())
+            addView(TextView(this@MainActivity).apply { text=title; textSize=12f; setTextColor(muted) })
+            value.textSize=19f; value.setTextColor(deepJade)
+            value.typeface=android.graphics.Typeface.DEFAULT_BOLD
+            value.setPadding(0,dp(6),0,0); addView(value)
+        }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         db=LedgerDb(this)
-        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(20,18,20,24); layoutDirection=View.LAYOUT_DIRECTION_RTL }
-        val scroll=ScrollView(this); scroll.addView(root)
-        root.addView(TextView(this).apply { text="حساب‌یار AJK"; textSize=27f; setTextColor(0xFF006B45.toInt()); setPadding(0,4,0,8) })
-        dashboard=label(""); root.addView(dashboard)
-        root.addView(label("حالت دستیار صوتی"))
-        speechMode=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("آنلاین","آفلاین")) }; root.addView(speechMode)
-        downloadStatus=label("وضعیت بسته آفلاین: هنوز بررسی نشده است")
-        root.addView(downloadStatus)
+        window.statusBarColor=deepJade
+        window.navigationBarColor=0xFFF4F7F5.toInt()
+        window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        val root=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(14),dp(16),dp(24))
+            layoutDirection=View.LAYOUT_DIRECTION_RTL; setBackgroundColor(0xFFF4F7F5.toInt())
+        }
+        val scroll=ScrollView(this).apply { isFillViewport=true; addView(root) }
+        val header=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(20),dp(20),dp(20))
+            background=rounded(deepJade); elevation=dp(3).toFloat()
+        }
+        header.addView(TextView(this).apply {
+            text="حساب‌یار AJK"; textSize=27f; setTextColor(0xFFFFFFFF.toInt())
+            typeface=android.graphics.Typeface.DEFAULT_BOLD
+        })
+        header.addView(TextView(this).apply {
+            text="مدیریت هوشمند امور مالی شخصی"; textSize=13f
+            setTextColor(0xFFD5E9DF.toInt()); setPadding(0,dp(5),0,0)
+        })
+        root.addView(header)
+        root.addView(label("نمای کلی دارایی"))
+        netValue=TextView(this); bankValue=TextView(this)
+        debtValue=TextView(this); creditValue=TextView(this)
+        val row1=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
+        row1.addView(metricCard("دارایی خالص",netValue),LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f).apply { marginEnd=dp(6) })
+        row1.addView(metricCard("موجودی بانک‌ها",bankValue),LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f).apply { marginStart=dp(6) })
+        root.addView(row1)
+        val row2=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setPadding(0,dp(10),0,0) }
+        row2.addView(metricCard("بدهی من",debtValue),LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f).apply { marginEnd=dp(6) })
+        row2.addView(metricCard("طلب من",creditValue),LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f).apply { marginStart=dp(6) })
+        root.addView(row2)
+        root.addView(label("دستیار صوتی فارسی"))
+        speechMode=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("آنلاین","آفلاین"))
+            background=rounded(0xFFFFFFFF.toInt(),0xFFDCE7E0.toInt()); setPadding(dp(10),dp(4),dp(10),dp(4))
+        }
+        root.addView(speechMode)
+        downloadStatus=label("وضعیت بسته آفلاین: هنوز بررسی نشده است"); root.addView(downloadStatus)
         downloadProgress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply { max=100; progress=0; visibility=View.GONE }
         root.addView(downloadProgress,LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT))
-        root.addView(button("دریافت / آماده‌سازی بسته صوتی آفلاین (حدود ۵۳ مگابایت)",::downloadOrPrepareModel))
-        root.addView(label("حالت آنلاین به سرویس گفتار گوشی و اینترنت وابسته است؛ حالت آفلاین پس از دریافت یک‌باره بسته، بدون اینترنت کار می‌کند."))
-        root.addView(label("فرمان صوتی یا تایپ مستقیم فرمان"))
-        command=field("فرمان را اینجا تایپ کنید؛ مثال: پنج میلیون تومان به حساب مهر واریز کن"); root.addView(command)
-        speechStatus=label("وضعیت میکروفون: آماده")
-        root.addView(speechStatus)
+        root.addView(button("دریافت و آماده‌سازی بسته صوتی آفلاین",::downloadOrPrepareModel))
+        root.addView(TextView(this).apply {
+            text="پس از دریافت یک‌باره مدل، تشخیص گفتار فارسی بدون اینترنت انجام می‌شود."
+            textSize=12f; setTextColor(muted); setPadding(0,dp(7),0,0)
+        })
+        root.addView(label("فرمان صوتی یا تایپ مستقیم"))
+        command=field("مثال: پنج میلیون تومان به حساب مهر واریز کن"); root.addView(command)
+        speechStatus=label("وضعیت میکروفون: آماده"); root.addView(speechStatus)
         root.addView(button("🎙 شروع / توقف شنیدن فرمان",::listen))
-        root.addView(button("تجزیه فرمان تایپی / صوتی و پر کردن کادرها",::parseCommand))
-        root.addView(label("نوع عملیات"))
-        kind=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("درآمد","هزینه","انتقال","قرض پرداختی","قرض دریافتی","تسویه بدهی","دریافت طلب","افتتاح حساب","خرید نسیه")) }; root.addView(kind)
-        amount=field("مبلغ به تومان"); root.addView(label("مبلغ (تومان)")); root.addView(amount)
+        root.addView(button("تجزیه فرمان و تکمیل کادرها",::parseCommand))
+        root.addView(label("ثبت تراکنش"))
+        kind=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,
+                listOf("درآمد","هزینه","انتقال","قرض پرداختی","قرض دریافتی","تسویه بدهی","دریافت طلب","افتتاح حساب","خرید نسیه"))
+            background=rounded(0xFFFFFFFF.toInt(),0xFFDCE7E0.toInt()); setPadding(dp(10),dp(4),dp(10),dp(4))
+        }
+        root.addView(label("نوع عملیات")); root.addView(kind)
+        amount=field("مبلغ را به تومان وارد کنید"); root.addView(label("مبلغ (تومان)")); root.addView(amount)
         source=field("حساب مبدأ"); root.addView(label("حساب مبدأ")); root.addView(source)
         destination=field("حساب مقصد"); root.addView(label("حساب مقصد")); root.addView(destination)
-        person=field("نام شخص / فروشگاه"); root.addView(label("طرف حساب")); root.addView(person)
-        note=field("توضیحات"); root.addView(label("توضیحات")); root.addView(note)
-        root.addView(button("تأیید و ثبت تراکنش",::saveEntry))
+        person=field("نام شخص یا فروشگاه"); root.addView(label("طرف حساب")); root.addView(person)
+        note=field("توضیحات تکمیلی"); root.addView(label("توضیحات")); root.addView(note)
+        root.addView(button("✓  تأیید و ثبت تراکنش",::saveEntry))
         root.addView(label("آخرین تراکنش‌ها"))
-        recent=label(""); root.addView(recent)
-        root.addView(label("یادآوری: تشخیص صوت به سرویس گفتار نصب‌شده در گوشی وابسته است؛ حالت آفلاین فقط در صورت پشتیبانی همان سرویس کار می‌کند."))
-        refresh()
+        recent=TextView(this).apply {
+            textSize=14f; setTextColor(ink); setPadding(dp(14),dp(12),dp(14),dp(12))
+            background=rounded(0xFFFFFFFF.toInt(),0xFFE2EBE5.toInt())
+        }
+        root.addView(recent)
+        root.addView(TextView(this).apply {
+            text="حساب‌یار AJK  •  اطلاعات شما روی همین دستگاه نگهداری می‌شود."
+            textSize=11f; setTextColor(muted); gravity=android.view.Gravity.CENTER
+            setPadding(0,dp(20),0,dp(8))
+        })
         setContentView(scroll)
-        if(modelDirectory().isDirectory && File(modelDirectory(),"am").isDirectory) downloadStatus.text="وضعیت بسته آفلاین: نصب‌شده و آماده بارگذاری"
+        refresh()
+        if(modelDirectory().isDirectory && File(modelDirectory(),"am").isDirectory)
+            downloadStatus.text="وضعیت بسته آفلاین: نصب‌شده و آماده بارگذاری"
         else downloadStatus.text="وضعیت بسته آفلاین: نیازمند دریافت"
         offlineDownloadId=getSharedPreferences("speech",MODE_PRIVATE).getLong("download_id",-1L)
         if(offlineDownloadId!=-1L) mainHandler.post(downloadPoll)
@@ -600,7 +682,10 @@ class MainActivity : Activity(), RecognitionListener {
         db.readableDatabase.rawQuery("SELECT COALESCE(SUM(CASE WHEN balance>0 THEN balance ELSE 0 END),0), COALESCE(SUM(CASE WHEN balance<0 THEN -balance ELSE 0 END),0) FROM people",null).use { c ->
             if(c.moveToFirst()) { debt=c.getLong(0); credit=c.getLong(1) }
         }
-        dashboard.text="دارایی خالص: ${f.format(bank+credit-debt)} تومان\nموجودی بانک‌ها: ${f.format(bank)} تومان\nمجموع بدهکاری من: ${f.format(debt)} تومان\nمجموع بستانکاری من: ${f.format(credit)} تومان"
-        recent.text=db.recent().joinToString("\\n").ifBlank { "هنوز تراکنشی ثبت نشده است." }
+        netValue.text="${f.format(bank+credit-debt)} تومان"
+        bankValue.text="${f.format(bank)} تومان"
+        debtValue.text="${f.format(debt)} تومان"
+        creditValue.text="${f.format(credit)} تومان"
+        recent.text=db.recent().joinToString("\n").ifBlank { "هنوز تراکنشی ثبت نشده است." }
     }
-}
+}}
