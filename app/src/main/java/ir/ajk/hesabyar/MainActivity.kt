@@ -589,7 +589,13 @@ class MainActivity : Activity(), RecognitionListener {
     }
     private fun refresh() {
         val f=NumberFormat.getNumberInstance(Locale("fa","IR"))
-        dashboard.text="مجموع موجودی حساب‌ها: ${f.format(db.balance())} تومان"
+        val bank=db.balance()
+        var debt=0L
+        var credit=0L
+        db.readableDatabase.rawQuery("SELECT COALESCE(SUM(CASE WHEN balance>0 THEN balance ELSE 0 END),0), COALESCE(SUM(CASE WHEN balance<0 THEN -balance ELSE 0 END),0) FROM people",null).use { c ->
+            if(c.moveToFirst()) { debt=c.getLong(0); credit=c.getLong(1) }
+        }
+        dashboard.text="دارایی خالص: \${f.format(bank+credit-debt)} تومان\nموجودی بانک‌ها: \${f.format(bank)} تومان\nمجموع بدهکاری من: \${f.format(debt)} تومان\nمجموع بستانکاری من: \${f.format(credit)} تومان"
         recent.text=db.recent().joinToString("\\n").ifBlank { "هنوز تراکنشی ثبت نشده است." }
     }
 }
