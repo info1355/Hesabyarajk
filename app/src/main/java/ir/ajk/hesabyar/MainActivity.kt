@@ -11,6 +11,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognizerIntent
 import android.view.View
 import org.json.JSONObject
@@ -100,6 +102,11 @@ class MainActivity : Activity(), RecognitionListener {
     private lateinit var speechMode: Spinner
     private lateinit var dashboard: TextView
     private lateinit var recent: TextView
+    private lateinit var speechStatus: TextView
+    private lateinit var downloadStatus: TextView
+    private lateinit var downloadProgress: ProgressBar
+    private val mainHandler=Handler(Looper.getMainLooper())
+    private var acceptingSpeech=false
     private val speechRequest=741
     private val onlineSpeechRequest=742
     private var offlineDownloadId:Long=-1L
@@ -119,11 +126,17 @@ class MainActivity : Activity(), RecognitionListener {
         dashboard=label(""); root.addView(dashboard)
         root.addView(label("حالت دستیار صوتی"))
         speechMode=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("آنلاین","آفلاین")) }; root.addView(speechMode)
+        downloadStatus=label("وضعیت بسته آفلاین: هنوز بررسی نشده است")
+        root.addView(downloadStatus)
+        downloadProgress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply { max=100; progress=0; visibility=View.GONE }
+        root.addView(downloadProgress,LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT))
         root.addView(button("دریافت / آماده‌سازی بسته صوتی آفلاین (حدود ۵۳ مگابایت)",::downloadOrPrepareModel))
         root.addView(label("حالت آنلاین به سرویس گفتار گوشی و اینترنت وابسته است؛ حالت آفلاین پس از دریافت یک‌باره بسته، بدون اینترنت کار می‌کند."))
         root.addView(label("فرمان صوتی یا تایپ مستقیم فرمان"))
         command=field("فرمان را اینجا تایپ کنید؛ مثال: پنج میلیون تومان به حساب مهر واریز کن"); root.addView(command)
-        root.addView(button("🎙 دریافت فرمان صوتی",::listen))
+        speechStatus=label("وضعیت میکروفون: آماده")
+        root.addView(speechStatus)
+        root.addView(button("🎙 شروع / توقف شنیدن فرمان",::listen))
         root.addView(button("تجزیه فرمان تایپی / صوتی و پر کردن کادرها",::parseCommand))
         root.addView(label("نوع عملیات"))
         kind=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("درآمد","هزینه","انتقال","قرض پرداختی","قرض دریافتی","افتتاح حساب","خرید نسیه")) }; root.addView(kind)
@@ -138,6 +151,10 @@ class MainActivity : Activity(), RecognitionListener {
         root.addView(label("یادآوری: تشخیص صوت به سرویس گفتار نصب‌شده در گوشی وابسته است؛ حالت آفلاین فقط در صورت پشتیبانی همان سرویس کار می‌کند."))
         refresh()
         setContentView(scroll)
+        if(modelDirectory().isDirectory && File(modelDirectory(),"am").isDirectory) downloadStatus.text="وضعیت بسته آفلاین: نصب‌شده و آماده بارگذاری"
+        else downloadStatus.text="وضعیت بسته آفلاین: نیازمند دریافت"
+        offlineDownloadId=getSharedPreferences("speech",MODE_PRIVATE).getLong("download_id",-1L)
+        if(offlineDownloadId!=-1L) mainHandler.post(downloadPoll)
     }
     private fun listen() {
         if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
@@ -170,8 +187,19 @@ class MainActivity : Activity(), RecognitionListener {
     }
     private fun modelDirectory():File = File(filesDir,"vosk-model-small-fa-0.42")
     private fun downloadFile():File = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),"vosk-model-small-fa-0.42.zip")
+    private val downloadPoll=object:Runnable {
+        override fun run() {
+            if(offlineDownloadId!=-1L) {
+                val pending=checkDownloadStatus()
+                if(pending) mainHandler.postDelayed(this,900L)
+            }
+        }
+    }
     private fun downloadOrPrepareModel() {
-        if(modelDirectory().isDirectory && File(modelDirectory(),"am").isDirectory) {
+        if(modelDirectory().isDirectory && File(modelDirectory(),"am").isDirectory && File(modelDirectory(),"conf").isDirectory) {
+            downloadStatus.text="وضعیت بسته آفلاین: نصب‌شده؛ آماده بارگذاری موتور گفتار"
+            downloadProgress.progress=100
+            downloadProgress.visibility=View.VISIBLE
             Toast.makeText(this,"بسته آفلاین فارسی از قبل آماده است.",Toast.LENGTH_LONG).show()
             return
         }
@@ -191,8 +219,15 @@ class MainActivity : Activity(), RecognitionListener {
             val manager=getSystemService(DOWNLOAD_SERVICE) as DownloadManager
             offlineDownloadId=manager.enqueue(request)
             prefs.edit().putLong("download_id",offlineDownloadId).apply()
-            Toast.makeText(this,"دانلود بسته آغاز شد. می‌توانید برنامه را ببندید؛ بعداً دوباره همین دکمه را بزنید.",Toast.LENGTH_LONG).show()
+            downloadProgress.visibility=View.VISIBLE
+            downloadProgress.isIndeterminate=true
+            downloadStatus.text="وضعیت بسته آفلاین: دانلود آغاز شد؛ در حال اتصال…"
+            mainHandler.removeCallbacks(downloadPoll)
+            mainHandler.post(downloadPoll)
+            Toast.makeText(this,"دانلود بسته آغاز شد؛ وضعیت و پیشرفت در همین صفحه نمایش داده می‌شود.",Toast.LENGTH_LONG).show()
         } catch(e:Exception) {
+            downloadStatus.text="خطا در شروع دانلود: ${e.message}"
+            downloadProgress.isIndeterminate=false
             Toast.makeText(this,"شروع دانلود ممکن نشد: ${e.message}",Toast.LENGTH_LONG).show()
         }
     }
@@ -207,18 +242,34 @@ class MainActivity : Activity(), RecognitionListener {
                 DownloadManager.STATUS_PENDING,DownloadManager.STATUS_RUNNING,DownloadManager.STATUS_PAUSED -> {
                     val sofar=cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
                     val total=cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-                    val pct=if(total>0) (sofar*100/total).toInt() else 0
-                    Toast.makeText(this,"دانلود بسته صوتی در حال انجام است: $pct٪",Toast.LENGTH_LONG).show()
+                    val pct=if(total>0) (sofar*100/total).toInt().coerceIn(0,100) else 0
+                    downloadProgress.visibility=View.VISIBLE
+                    downloadProgress.isIndeterminate=total<=0
+                    downloadProgress.progress=pct
+                    val mb=sofar/(1024*1024)
+                    val totalMb=if(total>0) " / ${total/(1024*1024)} مگابایت" else ""
+                    downloadStatus.text="در حال دانلود بسته گفتار فارسی: $pct٪  ($mb$totalMb)"
                     return true
                 }
                 DownloadManager.STATUS_SUCCESSFUL -> {
                     val file=downloadFile()
+                    offlineDownloadId=-1L
+                    getSharedPreferences("speech",MODE_PRIVATE).edit().remove("download_id").apply()
+                    downloadProgress.isIndeterminate=true
+                    downloadStatus.text="دانلود کامل شد؛ در حال استخراج و بررسی فایل…"
                     if(file.exists() && file.length()>0) extractOfflineModel(file)
-                    else Toast.makeText(this,"فایل دانلودشده پیدا نشد؛ دوباره دانلود کنید.",Toast.LENGTH_LONG).show()
-                    return true
+                    else {
+                        downloadProgress.isIndeterminate=false
+                        downloadStatus.text="خطا: فایل دانلودشده پیدا نشد؛ دوباره دریافت کنید."
+                        Toast.makeText(this,"فایل دانلودشده پیدا نشد؛ دوباره دانلود کنید.",Toast.LENGTH_LONG).show()
+                    }
+                    return false
                 }
                 DownloadManager.STATUS_FAILED -> {
                     val reason=cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                    downloadProgress.isIndeterminate=false
+                    downloadProgress.progress=0
+                    downloadStatus.text="دانلود ناموفق بود (کد $reason). اتصال را بررسی و دوباره تلاش کنید."
                     Toast.makeText(this,"دانلود ناموفق بود (کد $reason). اتصال را بررسی و دوباره تلاش کنید.",Toast.LENGTH_LONG).show()
                     getSharedPreferences("speech",MODE_PRIVATE).edit().remove("download_id").apply()
                     offlineDownloadId=-1L
@@ -265,28 +316,43 @@ class MainActivity : Activity(), RecognitionListener {
                 temp.deleteRecursively()
                 zipFile.delete()
                 runOnUiThread {
-                    Toast.makeText(this,"بسته صوتی آفلاین آماده استفاده است.",Toast.LENGTH_LONG).show()
-                    loadOfflineModel()
+                    downloadProgress.isIndeterminate=false
+                    downloadProgress.progress=100
+                    downloadStatus.text="استخراج کامل شد؛ در حال بارگذاری موتور تشخیص گفتار…"
+                    Toast.makeText(this,"فایل استخراج شد؛ در حال آماده‌سازی موتور گفتار…",Toast.LENGTH_LONG).show()
+                    val loaded=loadOfflineModel()
+                    downloadStatus.text=if(loaded) "بسته فارسی نصب و موتور گفتار با موفقیت بارگذاری شد." else "فایل استخراج شد، اما بارگذاری موتور گفتار ناموفق بود."
+                    speechStatus.text=if(loaded) "وضعیت میکروفون: آماده شنیدن آفلاین" else "وضعیت میکروفون: موتور گفتار بارگذاری نشد"
                 }
             } catch(e:Exception) {
-                runOnUiThread { Toast.makeText(this,"آماده‌سازی مدل ناموفق بود: ${e.message}",Toast.LENGTH_LONG).show() }
+                runOnUiThread {
+                    downloadProgress.isIndeterminate=false
+                    downloadStatus.text="آماده‌سازی مدل ناموفق بود: ${e.message}"
+                    Toast.makeText(this,"آماده‌سازی مدل ناموفق بود: ${e.message}",Toast.LENGTH_LONG).show()
+                }
             }
         }.start()
     }
     private fun loadOfflineModel():Boolean {
         if(offlineModel!=null) return true
         val dir=modelDirectory()
-        if(!File(dir,"am").isDirectory || !File(dir,"conf").isDirectory) return false
+        if(!File(dir,"am").isDirectory || !File(dir,"conf").isDirectory) {
+            downloadStatus.text="مدل ناقص است؛ بسته گفتار را دوباره دریافت کنید."
+            return false
+        }
         return try {
             offlineModel=Model(dir.absolutePath)
+            downloadStatus.text="موتور تشخیص گفتار فارسی بارگذاری شد."
             true
         } catch(e:Exception) {
+            downloadStatus.text="خطا در بارگذاری مدل: ${e.message}"
             Toast.makeText(this,"بارگذاری مدل آفلاین ناموفق بود: ${e.message}",Toast.LENGTH_LONG).show()
             false
         }
     }
     private fun startOfflineListening() {
         if(speechService!=null) {
+            speechStatus.text="وضعیت میکروفون: توقف شنیدن درخواست شد"
             speechService?.stop()
             speechService?.shutdown()
             speechService=null
@@ -297,35 +363,51 @@ class MainActivity : Activity(), RecognitionListener {
             return
         }
         try {
+            acceptingSpeech=false
             val recognizer=Recognizer(offlineModel!!,16000.0f)
             speechService=SpeechService(recognizer,16000.0f)
             speechService?.startListening(this)
-            Toast.makeText(this,"حالت آفلاین آماده شنیدن فرمان فارسی است.",Toast.LENGTH_LONG).show()
+            speechStatus.text="🎙 میکروفون فعال است؛ اکنون فرمان فارسی را بیان کنید."
+            Toast.makeText(this,"میکروفون فعال شد؛ فرمان فارسی را بیان کنید.",Toast.LENGTH_LONG).show()
         } catch(e:Exception) {
             speechService=null
+            speechStatus.text="خطا در راه‌اندازی میکروفون: ${e.message}"
             Toast.makeText(this,"خطا در راه‌اندازی تشخیص گفتار آفلاین: ${e.message}",Toast.LENGTH_LONG).show()
         }
     }
     private fun speechText(hypothesis:String):String {
         return try { JSONObject(hypothesis).optString("text","").trim() } catch(_:Exception) { hypothesis.trim() }
     }
-    override fun onResult(hypothesis:String) { }
+    // Vosk may deliver a completed utterance through onResult before onFinalResult.
+    // Handle both callbacks; the guard prevents duplicate delivery.
+    override fun onResult(hypothesis:String) { acceptSpeech(hypothesis) }
     override fun onFinalResult(hypothesis:String) { acceptSpeech(hypothesis) }
-    override fun onPartialResult(hypothesis:String) { }
+    override fun onPartialResult(hypothesis:String) {
+        val partial=try { JSONObject(hypothesis).optString("partial","").trim() } catch(_:Exception) { "" }
+        if(partial.isNotBlank()) runOnUiThread {
+            if(speechService!=null) speechStatus.text="🎙 در حال شنیدن: $partial"
+        }
+    }
     private fun acceptSpeech(hypothesis:String) {
         val spoken=speechText(hypothesis)
-        if(spoken.isNotBlank()) runOnUiThread {
-            command.setText(spoken)
-            parseCommand()
-            speechService?.stop()
-            speechService?.shutdown()
-            speechService=null
+        if(spoken.isNotBlank() && !acceptingSpeech) {
+            acceptingSpeech=true
+            runOnUiThread {
+                command.setText(spoken)
+                speechStatus.text="گفتار دریافت شد؛ در حال تجزیه فرمان…"
+                parseCommand()
+                speechStatus.text="فرمان دریافت شد؛ کادرها را بررسی و ویرایش کنید."
+                speechService?.stop()
+                speechService?.shutdown()
+                speechService=null
+            }
         }
     }
     override fun onError(e:Exception) {
         runOnUiThread {
             speechService?.shutdown()
             speechService=null
+            speechStatus.text="خطای تشخیص گفتار: ${e.message}"
             Toast.makeText(this,"خطای تشخیص گفتار آفلاین: ${e.message}",Toast.LENGTH_LONG).show()
         }
     }
@@ -334,6 +416,7 @@ class MainActivity : Activity(), RecognitionListener {
             speechService?.stop()
             speechService?.shutdown()
             speechService=null
+            speechStatus.text="زمان شنیدن تمام شد؛ دوباره دکمه میکروفون را بزنید."
             Toast.makeText(this,"صدایی دریافت نشد؛ دوباره تلاش کنید.",Toast.LENGTH_SHORT).show()
         }
     }
@@ -353,10 +436,14 @@ class MainActivity : Activity(), RecognitionListener {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
         if(requestCode==speechRequest) {
             if(grantResults.isNotEmpty() && grantResults[0]==PackageManager.PERMISSION_GRANTED) startSelectedSpeechMode()
-            else Toast.makeText(this,"برای فرمان صوتی، اجازه استفاده از میکروفون لازم است.",Toast.LENGTH_LONG).show()
+            else {
+                speechStatus.text="دسترسی میکروفون رد شده است؛ از تنظیمات برنامه اجازه میکروفون بدهید."
+                Toast.makeText(this,"برای فرمان صوتی، اجازه استفاده از میکروفون لازم است.",Toast.LENGTH_LONG).show()
+            }
         }
     }
     override fun onDestroy() {
+        mainHandler.removeCallbacks(downloadPoll)
         speechService?.stop()
         speechService?.shutdown()
         offlineModel?.close()
