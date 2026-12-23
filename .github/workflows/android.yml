@@ -8,9 +8,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -19,21 +16,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Locate Android SDK manager
-        id: sdk
-        shell: bash
-        run: |
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo "Android sdkmanager was not found on the runner."
-            find "$ANDROID_HOME" -maxdepth 4 -type f -name sdkmanager -print || true
-            exit 1
-          fi
-          echo "path=$SDKMANAGER" >> "$GITHUB_OUTPUT"
-      - name: Accept Android SDK licenses
-        run: yes | "${{ steps.sdk.outputs.path }}" --licenses || true
-      - name: Install Android SDK packages
-        run: "${{ steps.sdk.outputs.path }}" "platforms;android-35" "build-tools;35.0.0"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platforms;android-35
+            build-tools;35.0.0
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
